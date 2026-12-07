@@ -110,7 +110,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { api, getToken, setToken } from './api.js'
 import UsersPanel from './admin/UsersPanel.vue'
 import DocsPanel from './admin/DocsPanel.vue'
@@ -186,22 +186,12 @@ function logout() {
 async function send() {
   const q = question.value.trim()
   if (!q || sending.value) return
-  let useRemote = false
-  try {
-    await ElMessageBox.confirm(
-      '是否调用大模型回答？调用可能产生少量费用；选择“取消”则使用本地兜底回答，不调用付费模型。',
-      '问答方式确认',
-      { confirmButtonText: '用大模型回答', cancelButtonText: '本地兜底回答', type: 'info' }
-    )
-    useRemote = true
-  } catch {
-    useRemote = false
-  }
   messages.value.push({ role: 'user', text: q })
   question.value = ''
   sending.value = true
   try {
-    const res = await api.ask(q, useRemote)
+    // 当前维持本地兜底，不调用远程付费模型；接入远程时改为按确认结果传入 useRemote
+    const res = await api.ask(q, false)
     messages.value.push({ role: 'assistant', text: res.answer, sources: res.sources })
   } catch (e) {
     ElMessage.error(e.message)
