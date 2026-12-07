@@ -116,6 +116,26 @@ RAG 三层均已抽象为接口，替换 `rag/impl/` 下的 Mock 实现即可：
 
 上层 Controller、Service、前端无需改动。
 
+### 远程大模型配置（RemoteLlmClient）
+
+后端已内置一个 OpenAI 兼容的远程大模型客户端 `RemoteLlmClient`，无需改代码即可切换：
+
+1. 在对应服务商控制台申请 API Key；
+2. 设置环境变量 `LLM_API_KEY` 为该 Key（不要写进仓库）；
+3. 修改 `application.yml` 的 `llm` 段：
+   - `llm.enabled: true` 启用远程大模型（默认 `false`，走本地 Mock 兜底）；
+   - `llm.base-url`、`llm.model` 按下表填写；
+4. 重启后端生效。
+
+| 服务商 | base-url | 示例 model |
+| --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
+| 通义百炼（兼容模式） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` |
+| Moonshot | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
+
+> 远程调用失败时会自动降级为提示文案，不会中断问答；Embedding 与向量检索当前仍是 Mock，接入真实大模型后如需语义检索质量，再按上表同款方式替换 `EmbeddingClient` / `VectorStore`。
+
 ### 问答兜底策略
 
 问答不强制依赖已上传资料，回答按以下优先级生成：
