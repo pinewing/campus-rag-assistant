@@ -68,6 +68,25 @@ public class DocService {
         return chunkRepository.findByDocId(docId);
     }
 
+    /** 导入系统预置课程资料：直接置为已审核通过（approved），不进入待审核队列。 */
+    public Doc importPreset(String title, String fileName, String text) {
+        if (text == null || text.isBlank()) {
+            throw new BusinessException("预置资料内容为空：" + fileName);
+        }
+        Doc doc = new Doc();
+        doc.setTitle(title == null || title.isBlank() ? fileName : title);
+        doc.setFileName(fileName);
+        doc.setUploadUser("system");
+        doc.setStatus("approved");
+        Long docId = docRepository.save(doc);
+
+        List<String> chunks = splitChunks(text);
+        for (int i = 0; i < chunks.size(); i++) {
+            chunkRepository.save(docId, i, chunks.get(i));
+        }
+        return docRepository.findById(docId).orElseThrow(() -> new BusinessException("预置资料保存失败"));
+    }
+
     /** 按扩展名抽取文本；核心版支持 txt/md/pdf。 */
     private String extractText(MultipartFile file, String fileName) {
         String ext = extension(fileName).toLowerCase(Locale.ROOT);
