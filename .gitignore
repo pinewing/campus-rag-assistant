@@ -18,8 +18,11 @@ dist/
 
 # 日志与临时文件
 *.log
+*.err
 backend.log
 backend.err
+dev.log
+dev.err
 *.tmp
 
 # 系统文件

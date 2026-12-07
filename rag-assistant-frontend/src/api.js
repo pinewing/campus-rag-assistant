@@ -13,6 +13,11 @@ async function request(url, options = {}) {
   const token = getToken()
   if (token) headers['X-Token'] = token
 
+  // JSON 请求显式声明 application/json；FormData 交给浏览器自动设置 multipart
+  if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json'
+  }
+
   const resp = await fetch(url, { ...options, headers })
   const body = await resp.json().catch(() => ({}))
   if (body.code !== 0) {

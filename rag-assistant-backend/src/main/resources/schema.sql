@@ -40,3 +40,8 @@ CREATE INDEX IF NOT EXISTS idx_chunk_doc ON t_chunk(doc_id);
 -- 种子管理员账号（核心演示用；生产环境应改为初始化脚本并使用哈希密码）
 -- MERGE 按 username 幂等：存在则更新，不存在则插入，避免脚本重复执行冲突
 MERGE INTO t_user (username, password, role) KEY(username) VALUES ('admin', '123456', 'admin');
+
+-- 演示学生账号（密码均为 123456，仅核心演示用）
+MERGE INTO t_user (username, password, role) KEY(username) VALUES ('stu01', '123456', 'student');
+MERGE INTO t_user (username, password, role) KEY(username) VALUES ('stu02', '123456', 'student');
+MERGE INTO t_user (username, password, role) KEY(username) VALUES ('stu03', '123456', 'student');
