@@ -31,11 +31,18 @@
     <div v-else class="main">
       <div class="topbar">
         <span class="brand">校园 AI 助教</span>
-        <span>你好，{{ user.username }}（{{ user.role === 'admin' ? '管理员' : '学生' }}）</span>
-        <el-button size="small" @click="logout">退出</el-button>
+        <div class="topbar-right">
+          <el-button v-if="user.role === 'admin'" size="small" @click="switchView('student')"
+            :type="view === 'student' ? 'primary' : ''">学生视图</el-button>
+          <el-button v-if="user.role === 'admin'" size="small" @click="switchView('admin')"
+            :type="view === 'admin' ? 'primary' : ''">后台管理</el-button>
+          <span>你好，{{ user.username }}（{{ user.role === 'admin' ? '管理员' : '学生' }}）</span>
+          <el-button size="small" @click="logout">退出</el-button>
+        </div>
       </div>
 
-      <el-tabs v-model="pane">
+      <!-- 学生视图 -->
+      <el-tabs v-if="view === 'student'" v-model="pane">
         <el-tab-pane label="智能问答" name="chat">
           <div class="chat-box">
             <div v-for="(m, i) in messages" :key="i" :class="['msg', m.role]">
@@ -62,13 +69,30 @@
             <el-table-column prop="title" label="标题" />
             <el-table-column prop="fileName" label="文件名" />
             <el-table-column prop="uploadUser" label="上传人" />
-            <el-table-column prop="status" label="状态" width="100" />
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <el-tag :type="tagType(row.status)">{{ statusText(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="120">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openChunks(row)">查看切片</el-button>
               </template>
             </el-table-column>
           </el-table>
+        </el-tab-pane>
+      </el-tabs>
+
+      <!-- 后台管理视图 -->
+      <el-tabs v-else v-model="adminPane">
+        <el-tab-pane label="用户管理" name="users">
+          <UsersPanel />
+        </el-tab-pane>
+        <el-tab-pane label="资料审核" name="docs">
+          <DocsPanel />
+        </el-tab-pane>
+        <el-tab-pane label="问答统计" name="stats">
+          <StatsPanel />
         </el-tab-pane>
       </el-tabs>
     </div>
@@ -88,12 +112,17 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, getToken, setToken } from './api.js'
+import UsersPanel from './admin/UsersPanel.vue'
+import DocsPanel from './admin/DocsPanel.vue'
+import StatsPanel from './admin/StatsPanel.vue'
 
 const activeTab = ref('login')
 const loading = ref(false)
 const form = ref({ username: '', password: '' })
 const user = ref(null)
 const pane = ref('chat')
+const view = ref('student')
+const adminPane = ref('users')
 
 const messages = ref([])
 const question = ref('')
@@ -108,11 +137,16 @@ onMounted(async () => {
   if (getToken()) {
     try {
       user.value = await api.me()
+      if (user.value.role === 'admin') view.value = 'admin'
     } catch (e) {
       localStorage.removeItem('rag_token')
     }
   }
 })
+
+function switchView(v) {
+  view.value = v
+}
 
 async function doLogin() {
   loading.value = true
@@ -120,6 +154,7 @@ async function doLogin() {
     const data = await api.login(form.value)
     setToken(data.token)
     user.value = data
+    view.value = data.role === 'admin' ? 'admin' : 'student'
     ElMessage.success('登录成功')
   } catch (e) {
     ElMessage.error(e.message)
@@ -145,6 +180,7 @@ function logout() {
   localStorage.removeItem('rag_token')
   user.value = null
   messages.value = []
+  view.value = 'student'
 }
 
 async function send() {
@@ -169,7 +205,7 @@ async function onUpload(opt) {
   fd.append('title', opt.file.name)
   try {
     await api.uploadDoc(fd)
-    ElMessage.success('上传成功，已切片入库')
+    ElMessage.success('上传成功，等待管理员审核')
     loadDocs()
   } catch (e) {
     ElMessage.error(e.message)
@@ -184,6 +220,14 @@ async function openChunks(row) {
   currentDocTitle.value = row.title
   chunks.value = await api.listChunks(row.id)
   chunkDialog.value = true
+}
+
+function statusText(s) {
+  return { pending: '待审核', approved: '已通过', rejected: '已驳回', ready: '已通过' }[s] || s
+}
+
+function tagType(s) {
+  return { pending: 'warning', approved: 'success', rejected: 'danger', ready: 'success' }[s] || 'info'
 }
 
 loadDocs()
@@ -208,6 +252,11 @@ loadDocs()
   justify-content: space-between;
   align-items: center;
   margin-bottom: 16px;
+}
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 .brand {
   font-size: 18px;

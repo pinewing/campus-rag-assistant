@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -39,6 +40,14 @@ public class UserRepository {
     public Optional<User> findById(Long id) {
         return jdbc.query("SELECT * FROM t_user WHERE id = ?", MAPPER, id)
                 .stream().findFirst();
+    }
+
+    public List<User> findAll() {
+        return jdbc.query("SELECT * FROM t_user ORDER BY id", MAPPER);
+    }
+
+    public void updateRole(Long id, String role) {
+        jdbc.update("UPDATE t_user SET role = ? WHERE id = ?", role, id);
     }
 
     public Long save(User user) {

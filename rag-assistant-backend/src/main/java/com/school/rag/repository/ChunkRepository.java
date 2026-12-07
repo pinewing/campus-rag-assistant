@@ -42,4 +42,9 @@ public class ChunkRepository {
     public List<Chunk> findAll() {
         return jdbc.query("SELECT * FROM t_chunk ORDER BY id", MAPPER);
     }
+
+    public int count() {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM t_chunk", Integer.class);
+        return n == null ? 0 : n;
+    }
 }

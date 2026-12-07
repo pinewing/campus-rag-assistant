@@ -48,4 +48,12 @@ public class DocRepository {
         return jdbc.query("SELECT * FROM t_doc WHERE id = ?", MAPPER, id)
                 .stream().findFirst();
     }
+
+    public void updateStatus(Long id, String status) {
+        jdbc.update("UPDATE t_doc SET status = ? WHERE id = ?", status, id);
+    }
+
+    public List<Doc> findByStatus(String status) {
+        return jdbc.query("SELECT * FROM t_doc WHERE status = ? ORDER BY id DESC", MAPPER, status);
+    }
 }

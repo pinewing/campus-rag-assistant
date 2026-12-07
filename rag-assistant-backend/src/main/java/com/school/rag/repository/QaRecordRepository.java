@@ -40,4 +40,13 @@ public class QaRecordRepository {
     public List<QaRecord> findByUserId(Long userId) {
         return jdbc.query("SELECT * FROM t_qa_record WHERE user_id = ? ORDER BY id DESC", MAPPER, userId);
     }
+
+    public int count() {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM t_qa_record", Integer.class);
+        return n == null ? 0 : n;
+    }
+
+    public List<QaRecord> findRecent(int limit) {
+        return jdbc.query("SELECT * FROM t_qa_record ORDER BY id DESC LIMIT ?", MAPPER, limit);
+    }
 }

@@ -50,7 +50,7 @@ public class DocService {
         doc.setTitle(title == null || title.isBlank() ? fileName : title);
         doc.setFileName(fileName);
         doc.setUploadUser(username);
-        doc.setStatus("ready");
+        doc.setStatus("pending");
         Long docId = docRepository.save(doc);
 
         List<String> chunks = splitChunks(text);

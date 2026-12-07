@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS t_doc (
     title       VARCHAR(255) NOT NULL,
     file_name   VARCHAR(255),
     upload_user VARCHAR(64),
-    status      VARCHAR(16) DEFAULT 'ready',
+    status      VARCHAR(16) DEFAULT 'pending',
     created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -36,3 +36,7 @@ CREATE TABLE IF NOT EXISTS t_qa_record (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chunk_doc ON t_chunk(doc_id);
+
+-- 种子管理员账号（核心演示用；生产环境应改为初始化脚本并使用哈希密码）
+-- MERGE 按 username 幂等：存在则更新，不存在则插入，避免脚本重复执行冲突
+MERGE INTO t_user (username, password, role) KEY(username) VALUES ('admin', '123456', 'admin');

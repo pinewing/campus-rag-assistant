@@ -1,7 +1,9 @@
 package com.school.rag.rag.impl;
 
 import com.school.rag.model.Chunk;
+import com.school.rag.model.Doc;
 import com.school.rag.repository.ChunkRepository;
+import com.school.rag.repository.DocRepository;
 import com.school.rag.rag.VectorStore;
 import org.springframework.stereotype.Component;
 
@@ -9,23 +11,32 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Mock 检索实现：基于字符二元组重合度召回，模拟向量相似度排序。
  * 流程与真实向量库一致：取出候选切片 → 打分排序 → 返回 TopK。
+ * 仅检索审核通过（approved）的资料切片。
  */
 @Component
 public class MockVectorStore implements VectorStore {
 
     private final ChunkRepository chunkRepository;
+    private final DocRepository docRepository;
 
-    public MockVectorStore(ChunkRepository chunkRepository) {
+    public MockVectorStore(ChunkRepository chunkRepository, DocRepository docRepository) {
         this.chunkRepository = chunkRepository;
+        this.docRepository = docRepository;
     }
 
     @Override
     public List<Chunk> search(float[] queryEmbedding, String queryText, int topK) {
-        List<Chunk> all = chunkRepository.findAll();
+        Set<Long> approvedDocIds = docRepository.findByStatus("approved").stream()
+                .map(Doc::getId)
+                .collect(Collectors.toSet());
+        List<Chunk> all = chunkRepository.findAll().stream()
+                .filter(c -> approvedDocIds.contains(c.getDocId()))
+                .collect(Collectors.toList());
         if (all.isEmpty()) {
             return new ArrayList<>();
         }

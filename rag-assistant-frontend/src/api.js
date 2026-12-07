@@ -30,5 +30,13 @@ export const api = {
   listDocs: () => request('/api/docs'),
   listChunks: (id) => request(`/api/docs/${id}/chunks`),
   ask: (question) => request('/api/chat/ask', { method: 'POST', body: JSON.stringify({ question }) }),
-  history: () => request('/api/chat/history')
+  history: () => request('/api/chat/history'),
+
+  // 后台管理
+  adminUsers: () => request('/api/admin/users'),
+  updateUserRole: (id, role) => request(`/api/admin/users/${id}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),
+  adminDocs: (status) => request(status ? `/api/admin/docs?status=${status}` : '/api/admin/docs'),
+  reviewDoc: (id, status) => request(`/api/admin/docs/${id}/review`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  adminStats: () => request('/api/admin/stats'),
+  adminQa: (limit = 10) => request(`/api/admin/qa?limit=${limit}`)
 }
