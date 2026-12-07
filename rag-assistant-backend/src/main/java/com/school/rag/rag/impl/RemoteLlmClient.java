@@ -48,8 +48,15 @@ public class RemoteLlmClient implements LlmClient {
     @Value("${llm.timeout-seconds:30}")
     private int timeoutSeconds;
 
+    /** 远程熔断标志：一旦判定余额/额度不足或鉴权失败，后续不再发起远程调用。 */
+    private volatile boolean remoteDisabled = false;
+
     @Override
     public String generate(String question, List<Chunk> contexts) {
+        if (remoteDisabled) {
+            return "远程大模型暂不可用（余额/额度不足或已停用），本次已切换为本地兜底回答。";
+        }
+
         String contextText = buildContext(contexts);
         String userContent = contextText.isEmpty()
                 ? "问题：" + question
@@ -78,10 +85,25 @@ public class RemoteLlmClient implements LlmClient {
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                 return extractContent(resp.body());
             }
+            String respBody = resp.body() == null ? "" : resp.body();
+            if (isBalanceOrAuthError(resp.statusCode(), respBody)) {
+                remoteDisabled = true;
+                return "远程大模型余额/额度不足或鉴权失败，已停用远程调用并切换本地兜底，不再继续扣费。";
+            }
             return "远程大模型返回异常（HTTP " + resp.statusCode() + "），请稍后再试或检查模型配置。";
         } catch (Exception e) {
             return "调用大模型失败：" + e.getMessage() + "。请检查网络与 API Key 配置。";
         }
+    }
+
+    /** 识别余额/额度不足、欠费或鉴权类不可恢复错误。 */
+    private boolean isBalanceOrAuthError(int status, String body) {
+        if (status == 401 || status == 402 || status == 403 || status == 429) {
+            return true;
+        }
+        String lower = body == null ? "" : body.toLowerCase();
+        return lower.contains("insufficient balance") || lower.contains("余额不足")
+                || lower.contains("额度") || lower.contains("quota") || lower.contains("balance");
     }
 
     private String buildContext(List<Chunk> contexts) {

@@ -34,7 +34,7 @@ export const api = {
     request('/api/docs/upload', { method: 'POST', body: formData, headers: {} }),
   listDocs: () => request('/api/docs'),
   listChunks: (id) => request(`/api/docs/${id}/chunks`),
-  ask: (question) => request('/api/chat/ask', { method: 'POST', body: JSON.stringify({ question }) }),
+  ask: (question, useRemoteLlm) => request('/api/chat/ask', { method: 'POST', body: JSON.stringify({ question, useRemoteLlm: !!useRemoteLlm }) }),
   history: () => request('/api/chat/history'),
 
   // 后台管理

@@ -129,12 +129,15 @@ RAG 三层均已抽象为接口，替换 `rag/impl/` 下的 Mock 实现即可：
 
 | 服务商 | base-url | 示例 model |
 | --- | --- | --- |
-| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-flash` |
 | 通义百炼（兼容模式） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
 | 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` |
 | Moonshot | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
 
-> 远程调用失败时会自动降级为提示文案，不会中断问答；Embedding 与向量检索当前仍是 Mock，接入真实大模型后如需语义检索质量，再按上表同款方式替换 `EmbeddingClient` / `VectorStore`。
+**调用确认与额度保护**：
+- 前端每次提交问题前会弹出确认框：选「用大模型回答」才调用远程付费模型，选「本地兜底回答」则走本地 Mock / 内置知识，不产生远程费用；
+- 后端识别到余额/额度不足、欠费或鉴权失败时，会自动熔断远程调用并切回本地兜底，后续不再继续发起远程请求，避免超额扣费；
+- 远程调用失败时降级为提示文案，不会中断问答。Embedding 与向量检索当前仍是 Mock，如需语义检索质量，再按上表同款方式替换 `EmbeddingClient` / `VectorStore`。
 
 ### 问答兜底策略
 

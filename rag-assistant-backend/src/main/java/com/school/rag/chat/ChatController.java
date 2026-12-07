@@ -24,7 +24,8 @@ public class ChatController {
     public ApiResponse<Map<String, Object>> ask(@RequestBody Map<String, String> body,
                                                  @RequestHeader(value = "X-Token", required = false) String token) {
         Long userId = requireUserId(token);
-        return ApiResponse.ok(chatService.ask(userId, body.get("question")));
+        boolean useRemoteLlm = Boolean.parseBoolean(body.get("useRemoteLlm"));
+        return ApiResponse.ok(chatService.ask(userId, body.get("question"), useRemoteLlm));
     }
 
     @GetMapping("/api/chat/history")

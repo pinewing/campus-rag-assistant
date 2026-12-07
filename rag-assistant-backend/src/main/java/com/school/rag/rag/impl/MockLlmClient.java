@@ -2,18 +2,15 @@ package com.school.rag.rag.impl;
 
 import com.school.rag.model.Chunk;
 import com.school.rag.rag.LlmClient;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 
 /**
- * Mock 大模型生成实现。
- * 回答优先级：召回资料片段（RAG 有据可依）→ 内置通用知识表 → 友好兜底。
- * 当配置 llm.enabled=true 时，由 RemoteLlmClient 接管；本类作为本地默认实现。
+ * 本地兜底大模型实现：资料召回 → 内置知识表 → 友好兜底。
+ * 始终注册，作为远程大模型不可用或用户未确认调用时的本地兜底。
  */
 @Component
-@ConditionalOnProperty(name = "llm.enabled", havingValue = "false", matchIfMissing = true)
 public class MockLlmClient implements LlmClient {
 
     private final MockKnowledgeBase knowledgeBase;
