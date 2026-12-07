@@ -1,0 +1,27 @@
+# Java / Maven
+target/
+*.class
+*.jar
+*.war
+!.mvn/wrapper/maven-wrapper.jar
+
+# Node / 前端
+node_modules/
+dist/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# 日志与临时文件
+*.log
+backend.log
+backend.err
+*.tmp
+
+# 系统文件
+.DS_Store
+Thumbs.db

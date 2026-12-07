@@ -1,0 +1,31 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: rag-assistant-backend
+  datasource:
+    url: jdbc:h2:mem:ragdb;DB_CLOSE_DELAY=-1;MODE=MySQL;INIT=RUNSCRIPT FROM 'classpath:schema.sql'
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+
+# RAG 参数（Mock 骨架；接入真实模型后在此调整）
+rag:
+  top-k: 3
+  chunk-size: 300
+  chunk-overlap: 50
+
+logging:
+  level:
+    com.school.rag: info

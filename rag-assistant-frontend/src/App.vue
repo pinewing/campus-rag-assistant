@@ -1,0 +1,261 @@
+<template>
+  <div class="page">
+    <el-card v-if="!user" class="login-card">
+      <h2 class="title">校园 AI 助教（RAG）</h2>
+      <el-tabs v-model="activeTab">
+        <el-tab-pane label="登录" name="login">
+          <el-form @submit.prevent>
+            <el-form-item>
+              <el-input v-model="form.username" placeholder="用户名" />
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="form.password" type="password" placeholder="密码" show-password />
+            </el-form-item>
+            <el-button type="primary" :loading="loading" @click="doLogin">登录</el-button>
+          </el-form>
+        </el-tab-pane>
+        <el-tab-pane label="注册" name="register">
+          <el-form @submit.prevent>
+            <el-form-item>
+              <el-input v-model="form.username" placeholder="用户名（3-20 字符）" />
+            </el-form-item>
+            <el-form-item>
+              <el-input v-model="form.password" type="password" placeholder="密码（6-20 字符）" show-password />
+            </el-form-item>
+            <el-button type="primary" :loading="loading" @click="doRegister">注册</el-button>
+          </el-form>
+        </el-tab-pane>
+      </el-tabs>
+    </el-card>
+
+    <div v-else class="main">
+      <div class="topbar">
+        <span class="brand">校园 AI 助教</span>
+        <span>你好，{{ user.username }}（{{ user.role === 'admin' ? '管理员' : '学生' }}）</span>
+        <el-button size="small" @click="logout">退出</el-button>
+      </div>
+
+      <el-tabs v-model="pane">
+        <el-tab-pane label="智能问答" name="chat">
+          <div class="chat-box">
+            <div v-for="(m, i) in messages" :key="i" :class="['msg', m.role]">
+              <div class="bubble">{{ m.text }}</div>
+              <div v-if="m.sources && m.sources.length" class="sources">
+                <div class="source-title">参考来源：</div>
+                <div v-for="s in m.sources" :key="s.chunkId" class="source-item">
+                  《{{ s.title }}》片段 #{{ s.chunkIndex + 1 }}
+                </div>
+              </div>
+            </div>
+            <div class="chat-input">
+              <el-input v-model="question" placeholder="输入你的问题，回车发送" @keyup.enter="send" />
+              <el-button type="primary" :loading="sending" @click="send">发送</el-button>
+            </div>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="课程资料" name="docs">
+          <el-upload :auto-upload="true" :http-request="onUpload" action="#" :show-file-list="false">
+            <el-button type="primary">上传资料（txt / md / pdf）</el-button>
+          </el-upload>
+          <el-table :data="docs" style="margin-top: 16px" border>
+            <el-table-column prop="title" label="标题" />
+            <el-table-column prop="fileName" label="文件名" />
+            <el-table-column prop="uploadUser" label="上传人" />
+            <el-table-column prop="status" label="状态" width="100" />
+            <el-table-column label="操作" width="120">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openChunks(row)">查看切片</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </div>
+
+    <el-dialog v-model="chunkDialog" :title="currentDocTitle" width="600px">
+      <el-timeline>
+        <el-timeline-item v-for="c in chunks" :key="c.id">
+          <div class="chunk-index">切片 #{{ c.chunkIndex + 1 }}</div>
+          <div class="chunk-content">{{ c.content }}</div>
+        </el-timeline-item>
+      </el-timeline>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
+import { api, getToken, setToken } from './api.js'
+
+const activeTab = ref('login')
+const loading = ref(false)
+const form = ref({ username: '', password: '' })
+const user = ref(null)
+const pane = ref('chat')
+
+const messages = ref([])
+const question = ref('')
+const sending = ref(false)
+
+const docs = ref([])
+const chunks = ref([])
+const chunkDialog = ref(false)
+const currentDocTitle = ref('')
+
+onMounted(async () => {
+  if (getToken()) {
+    try {
+      user.value = await api.me()
+    } catch (e) {
+      localStorage.removeItem('rag_token')
+    }
+  }
+})
+
+async function doLogin() {
+  loading.value = true
+  try {
+    const data = await api.login(form.value)
+    setToken(data.token)
+    user.value = data
+    ElMessage.success('登录成功')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function doRegister() {
+  loading.value = true
+  try {
+    await api.register(form.value)
+    ElMessage.success('注册成功，请登录')
+    activeTab.value = 'login'
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+function logout() {
+  localStorage.removeItem('rag_token')
+  user.value = null
+  messages.value = []
+}
+
+async function send() {
+  const q = question.value.trim()
+  if (!q || sending.value) return
+  messages.value.push({ role: 'user', text: q })
+  question.value = ''
+  sending.value = true
+  try {
+    const res = await api.ask(q)
+    messages.value.push({ role: 'assistant', text: res.answer, sources: res.sources })
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    sending.value = false
+  }
+}
+
+async function onUpload(opt) {
+  const fd = new FormData()
+  fd.append('file', opt.file)
+  fd.append('title', opt.file.name)
+  try {
+    await api.uploadDoc(fd)
+    ElMessage.success('上传成功，已切片入库')
+    loadDocs()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function loadDocs() {
+  docs.value = await api.listDocs()
+}
+
+async function openChunks(row) {
+  currentDocTitle.value = row.title
+  chunks.value = await api.listChunks(row.id)
+  chunkDialog.value = true
+}
+
+loadDocs()
+</script>
+
+<style scoped>
+.page {
+  min-height: 100vh;
+  background: #f5f7fa;
+  padding: 24px;
+}
+.login-card {
+  max-width: 420px;
+  margin: 80px auto;
+}
+.title {
+  text-align: center;
+  margin-bottom: 16px;
+}
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.brand {
+  font-size: 18px;
+  font-weight: bold;
+}
+.chat-box {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+}
+.msg {
+  margin-bottom: 14px;
+}
+.bubble {
+  display: inline-block;
+  padding: 10px 14px;
+  border-radius: 8px;
+  max-width: 70%;
+  line-height: 1.6;
+}
+.msg.user .bubble {
+  background: #ecf5ff;
+}
+.msg.assistant .bubble {
+  background: #f0f9eb;
+}
+.sources {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #606266;
+}
+.source-item {
+  margin-top: 2px;
+}
+.chat-input {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.chunk-index {
+  font-weight: bold;
+  margin-bottom: 4px;
+}
+.chunk-content {
+  color: #606266;
+  line-height: 1.6;
+}
+</style>
