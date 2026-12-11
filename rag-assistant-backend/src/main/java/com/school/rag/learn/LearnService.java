@@ -88,6 +88,33 @@ public class LearnService {
             String segment = relevantSegment(question, clean);
             String def = firstSentence(question, segment)
                     .replaceAll("^[一二三四五六七八九十]{1,3}、[^\\s，。；]{1,12}\\s*", "");
+            // 若取到的仍是“插入类：甲、乙；交换类：丙…”这种分类罗列，换一句真正的说明句
+            if (countOf(def, "类：") + countOf(def, "类:") >= 2) {
+                String qkey = question == null ? "" : question.replaceAll("[\\s?？。，,；;:：]", "");
+                String alt = null;
+                int bestHits = 0;
+                List<String> pool = new ArrayList<>();
+                pool.add(segment);
+                for (Chunk c : contexts) {
+                    pool.add(c.getContent());
+                }
+                for (String txt : pool) {
+                    for (String raw : txt.split("(?<=[。；])")) {
+                        String s = raw.trim();
+                        if (s.length() < 8 || isListItem(s) || countOf(s, "类：") >= 2) {
+                            continue;
+                        }
+                        int hits = sharedBigrams(s, qkey);
+                        if (hits > bestHits) {
+                            bestHits = hits;
+                            alt = s;
+                        }
+                    }
+                }
+                if (alt != null) {
+                    def = shorten(alt, 160);
+                }
+            }
             steps.add(step("① 先看定义", Collections.singletonList(def)));
 
             List<String> points = splitPoints(question, def, segment);
@@ -95,13 +122,25 @@ public class LearnService {
             if (points.size() < 3 && !contexts.isEmpty()) {
                 expandPoints(question, contexts.get(0).getDocId(), def, points);
             }
+            // 已有其它要点时，去掉“只有分类列举”这句提示
+            if (points.size() > 1) {
+                List<String> filtered = new ArrayList<>();
+                for (String p : points) {
+                    if (!p.contains("只给了分类列举")) {
+                        filtered.add(p);
+                    }
+                }
+                if (!filtered.isEmpty()) {
+                    points = filtered;
+                }
+            }
             // 统一清理小节编号前缀（如“四、死锁”），拆开误合并的句子，并去掉与定义重复的要点
             List<String> stripped = new ArrayList<>();
             for (String p : points) {
                 String t = p.replaceAll("^[一二三四五六七八九十]{1,3}、[^\\s，。；]{1,12}\\s*", "");
                 for (String piece : t.split("。")) {
                     String s = piece.trim();
-                    if (s.length() >= 6 && !isHalfStart(s) && !stripped.contains(s)) {
+                    if (s.length() >= 6 && !isHalfStart(s) && !isListItem(s) && countOf(s, "类：") < 2 && !stripped.contains(s)) {
                         stripped.add(s);
                     }
                 }
@@ -387,32 +426,125 @@ private String firstSentence(String question, String text) {
         String head = q.length() >= 2 ? q.substring(0, 2) : q;
 
         String best = null;
+        int bestScore = Integer.MIN_VALUE;
         String longest = null;
         for (String raw : text.split("(?<=[。；])")) {
             String s = raw.trim();
             if (s.length() < 8) {
                 continue;
             }
-            boolean endsSentence = s.endsWith("。") || s.endsWith("；");
-            if (longest == null || (endsSentence && s.length() > longest.length())) {
+            // 列举行（如“交换类：冒泡排序、快速排序；”）不是定义，跳过
+            if (isListItem(s)) {
+                continue;
+            }
+            if (longest == null || s.length() > longest.length()) {
                 longest = s;
             }
-            if (!head.isEmpty() && s.contains(head) && s.length() >= 10) {
-                if (best == null || (endsSentence && !best.endsWith("。") && !best.endsWith("；"))
-                        || (endsSentence == (best.endsWith("。") || best.endsWith("；")) && s.length() > best.length())) {
-                    best = s;
-                }
+            int score = 0;
+            if (!head.isEmpty() && s.contains(head)) {
+                score += 4;
+            }
+            if (hasDefinitionCue(s)) {
+                score += 2;
+            }
+            if (s.endsWith("。")) {
+                score += 1;
+            }
+            if (s.length() >= 20) {
+                score += 1;
+            }
+            if (s.length() > 150) {
+                score -= 2;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = s;
             }
         }
-        if (best != null) {
+        if (best != null && bestScore > 0) {
             return shorten(best, 160);
         }
         if (longest != null) {
             return shorten(longest, 160);
         }
-        int idx = text.indexOf('。');
-        String s = idx > 0 ? text.substring(0, idx + 1) : text;
+        // 全部是罗列行时，剔除罗列后再取第一句，避免把“A 类：甲、乙”当定义
+        StringBuilder rest = new StringBuilder();
+        for (String raw : text.split("(?<=[。；])")) {
+            String s = raw.trim();
+            if (s.length() >= 8 && !isListItem(s)) {
+                rest.append(s);
+            }
+        }
+        String r = rest.length() >= 8 ? rest.toString() : text;
+        int idx = r.indexOf('。');
+        String s = idx > 0 ? r.substring(0, idx + 1) : r;
         return shorten(s, 160);
+    }
+
+    /** 是否是“XX 类：A、B、C”这类罗列行，而不是一句定义。 */
+    private boolean isListItem(String s) {
+        int colon = s.indexOf('：');
+        if (colon < 0) {
+            colon = s.indexOf(':');
+        }
+        if (colon >= 0 && colon <= 8) {
+            String before = s.substring(0, colon);
+            String after = s.substring(colon + 1);
+            if (s.indexOf('、') > colon || before.endsWith("类") || before.endsWith("如下")
+                    || before.endsWith("包括") || (after.length() <= 8 && after.indexOf('，') < 0)) {
+                return true;
+            }
+        }
+        int dun = 0;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == '、') {
+                dun++;
+            }
+        }
+        return dun >= 2 && !hasDefinitionCue(s) && s.length() < 60;
+    }
+
+    /** 句子是否带“是 / 指 / 称为 / 通过”等定义性表述。 */
+    private boolean hasDefinitionCue(String s) {
+        String[] cues = { "是指", "称为", "指的是", "是一种", "是", "表示", "用于", "通过", "把", "让", "使得", "包括", "需要", "属于" };
+        for (String c : cues) {
+            if (s.contains(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int countOf(String text, String sub) {
+        int n = 0;
+        int from = 0;
+        while (true) {
+            int i = text.indexOf(sub, from);
+            if (i < 0) {
+                return n;
+            }
+            n++;
+            from = i + sub.length();
+        }
+    }
+
+    /** 从同一段里挑一句真正的说明句（跳过分类罗列行），作为定义兜底。 */
+    private String firstNonListSentence(String question, String text) {
+        String q = question == null ? "" : question.replaceAll("[\\s?？。，,；;:：]", "");
+        String best = null;
+        int bestHits = -1;
+        for (String raw : text.split("(?<=[。；])")) {
+            String s = raw.trim();
+            if (s.length() < 8 || isListItem(s) || countOf(s, "类：") >= 2) {
+                continue;
+            }
+            int hits = q.isEmpty() ? 0 : sharedBigrams(s, q);
+            if (hits > bestHits) {
+                bestHits = hits;
+                best = s;
+            }
+        }
+        return best == null ? null : shorten(best, 160);
     }
 
     private List<String> splitPoints(String question, String definition, String text) {
@@ -428,7 +560,7 @@ private String firstSentence(String question, String text) {
                 continue;
             }
             String s = shorten(p, 110);
-            if (seen.add(s) && isComplete(p) && !isHalfStart(p)) {
+            if (seen.add(s) && isComplete(p) && !isHalfStart(p) && !isListItem(p) && countOf(p, "类：") < 2) {
                 all.add(s);
             }
             if (all.size() >= 10) {
@@ -449,15 +581,24 @@ private String firstSentence(String question, String text) {
                 }
             }
         }
-        List<String> points = related.isEmpty() ? new ArrayList<>(all.subList(0, Math.min(4, all.size()))) : related;
+        List<String> candidates = new ArrayList<>();
+        for (String p : all) {
+            if (sharedBigrams(p, q) >= 1) {
+                candidates.add(p);
+            }
+        }
+        if (candidates.isEmpty()) {
+            candidates = new ArrayList<>(all.subList(0, Math.min(3, all.size())));
+        }
+        List<String> points = related.isEmpty() ? candidates : related;
 
-        // 相关资料句太少时，补同小节的其它要点，避免“要点”只有一句话
+        // 相关资料句太少时，补同小节的其它要点，避免“要点”只有一句话（仍须与提问相关）
         if (points.size() < 3) {
             for (String p : all) {
                 if (points.size() >= 3) {
                     break;
                 }
-                if (!points.contains(p)) {
+                if (!points.contains(p) && sharedBigrams(p, q) >= 1) {
                     points.add(p);
                 }
             }
@@ -477,7 +618,7 @@ private String firstSentence(String question, String text) {
             }
         }
         if (points.isEmpty()) {
-            points.add(shorten(text, 100));
+            points.add("资料对该知识点只给了分类列举，没有展开说明；可以继续追问其中一个具体对象（时间复杂度、适用场景或与相邻概念的区别）。");
         }
         return points;
     }
@@ -515,7 +656,7 @@ private String firstSentence(String question, String text) {
                 String p = raw.trim()
                         .replaceAll("^[、，。；：\"'（）\\s]+", "")
                         .replaceAll("^[一二三四五六七八九十]{1,3}、[^\\s，。；]{1,12}\\s*", "");
-                if (p.length() < 8 || p.startsWith(defPrefix) || sharedBigrams(p, q) < 1) {
+                if (p.length() < 8 || p.startsWith(defPrefix) || sharedBigrams(p, q) < 1 || countOf(p, "类：") >= 2) {
                     continue;
                 }
                 String cut = shorten(p, 110);
