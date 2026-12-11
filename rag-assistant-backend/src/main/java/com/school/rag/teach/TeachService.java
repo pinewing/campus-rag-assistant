@@ -378,8 +378,9 @@ public class TeachService {
                 for (Chunk c : chunkRepository.findByDocId(doc.getId())) {
                     for (String raw : c.getContent().split("[。；\\n]")) {
                         String p = raw.trim().replaceAll("^[、，。；：\\s]+", "");
-                        if (p.length() >= 10 && sharesBigram(p, key) && seen.add(p)) {
-                            points.add(p.length() > 80 ? p.substring(0, 80) + "…" : p);
+                        String cut = p.length() > 80 ? p.substring(0, 80) + "…" : p;
+                        if (p.length() >= 10 && sharesBigram(p, key) && seen.add(p) && !isFragmentOf(cut, points)) {
+                            points.add(cut);
                         }
                         if (points.size() >= 5) {
                             break;
@@ -415,6 +416,17 @@ public class TeachService {
             }
         }
         return points;
+    }
+
+    /** 片段是否已被更长的句子覆盖（同一句被切片截断后重复出现）。 */
+    private boolean isFragmentOf(String candidate, List<String> existing) {
+        String head = candidate.length() >= 12 ? candidate.substring(0, 12) : candidate;
+        for (String e : existing) {
+            if (e.contains(head)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 判断句子与关键词是否共享至少一个二元词片。 */

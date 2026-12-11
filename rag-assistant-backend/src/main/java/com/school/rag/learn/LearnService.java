@@ -10,6 +10,7 @@ import com.school.rag.model.Submission;
 import com.school.rag.rag.EmbeddingClient;
 import com.school.rag.rag.VectorStore;
 import com.school.rag.rag.impl.MockKnowledgeBase;
+import com.school.rag.repository.ChunkRepository;
 import com.school.rag.repository.DocRepository;
 import com.school.rag.repository.QaRecordRepository;
 import com.school.rag.repository.QuestionRepository;
@@ -40,6 +41,7 @@ public class LearnService {
     private final SubmissionRepository submissionRepository;
     private final QaRecordRepository qaRecordRepository;
     private final DocRepository docRepository;
+    private final ChunkRepository chunkRepository;
     private final Grader grader;
     private final ObjectMapper objectMapper;
 
@@ -50,6 +52,7 @@ public class LearnService {
                         SubmissionRepository submissionRepository,
                         QaRecordRepository qaRecordRepository,
                         DocRepository docRepository,
+                        ChunkRepository chunkRepository,
                         Grader grader,
                         ObjectMapper objectMapper) {
         this.embeddingClient = embeddingClient;
@@ -59,6 +62,7 @@ public class LearnService {
         this.submissionRepository = submissionRepository;
         this.qaRecordRepository = qaRecordRepository;
         this.docRepository = docRepository;
+        this.chunkRepository = chunkRepository;
         this.grader = grader;
         this.objectMapper = objectMapper;
     }
@@ -82,10 +86,38 @@ public class LearnService {
         if (body != null) {
             String clean = body.replaceAll("\\s+", " ").trim();
             String segment = relevantSegment(question, clean);
-            String def = firstSentence(question, segment);
+            String def = firstSentence(question, segment)
+                    .replaceAll("^[一二三四五六七八九十]{1,3}、[^\\s，。；]{1,12}\\s*", "");
             steps.add(step("① 先看定义", Collections.singletonList(def)));
 
             List<String> points = splitPoints(question, def, segment);
+            // 当前切片句子偏少时，把同一份资料其它切片里的相关句子补进来
+            if (points.size() < 3 && !contexts.isEmpty()) {
+                expandPoints(question, contexts.get(0).getDocId(), def, points);
+            }
+            // 统一清理小节编号前缀（如“四、死锁”），拆开误合并的句子，并去掉与定义重复的要点
+            List<String> stripped = new ArrayList<>();
+            for (String p : points) {
+                String t = p.replaceAll("^[一二三四五六七八九十]{1,3}、[^\\s，。；]{1,12}\\s*", "");
+                for (String piece : t.split("。")) {
+                    String s = piece.trim();
+                    if (s.length() >= 6 && !isHalfStart(s) && !stripped.contains(s)) {
+                        stripped.add(s);
+                    }
+                }
+            }
+            String defPrefix = def.length() >= 10 ? def.substring(0, 10) : def;
+            List<String> cleaned = new ArrayList<>();
+            for (String t : stripped) {
+                if (!t.startsWith(defPrefix)) {
+                    cleaned.add(t);
+                }
+            }
+            if (!cleaned.isEmpty()) {
+                points = cleaned;
+            } else if (!stripped.isEmpty()) {
+                points = stripped;
+            }
             steps.add(step("② 拆成要点", points));
 
             steps.add(step("③ 想清易错点", easyToMiss(segment)));
@@ -384,13 +416,15 @@ private String firstSentence(String question, String text) {
 
         List<String> all = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
-        for (String raw : text.split("[。；;]")) {
-            String p = raw.trim().replaceAll("^[、，。；：\"'（）\\s]+", "");
+        for (String raw : text.split("。")) {
+            String p = raw.trim()
+                    .replaceAll("^[、，。；：\"'（）\\s]+", "")
+                    .replaceAll("^[一二三四五六七八九十]{1,3}、[^\\s，。；]{1,12}\\s*", "");
             if (p.length() < 6) {
                 continue;
             }
-            String s = shorten(p, 80);
-            if (seen.add(s)) {
+            String s = shorten(p, 110);
+            if (seen.add(s) && isComplete(p) && !isHalfStart(p)) {
                 all.add(s);
             }
             if (all.size() >= 10) {
@@ -413,6 +447,18 @@ private String firstSentence(String question, String text) {
         }
         List<String> points = related.isEmpty() ? new ArrayList<>(all.subList(0, Math.min(4, all.size()))) : related;
 
+        // 相关资料句太少时，补同小节的其它要点，避免“要点”只有一句话
+        if (points.size() < 3) {
+            for (String p : all) {
+                if (points.size() >= 3) {
+                    break;
+                }
+                if (!points.contains(p)) {
+                    points.add(p);
+                }
+            }
+        }
+
         // 与定义句重复的要点去掉（仅当还有其它要点时）
         String definitionPrefix = definition.length() >= 10 ? definition.substring(0, 10) : definition;
         if (points.size() > 1) {
@@ -432,6 +478,64 @@ private String firstSentence(String question, String text) {
         return points;
     }
 
+    /** 句子是否完整（以句末标点结尾或长度足够），用于过滤切片截断产生的半句。 */
+    private boolean isComplete(String text) {
+        String t = text.trim();
+        if (t.length() >= 60) {
+            return true;
+        }
+        return t.endsWith("。") || t.endsWith("？") || t.endsWith("！") || t.endsWith("；");
+    }
+
+    /** 是否以承接上文的连接词开头（说明是从长句里切出来的半句）。 */
+    private boolean isHalfStart(String text) {
+        String t = text.trim();
+        String[] heads = { "条件", "其中", "这", "那", "它", "因此", "所以", "但是", "而", "并", "且", "包括", "例如", "同时", "另外", "就", "即" };
+        for (String h : heads) {
+            if (t.startsWith(h)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 从同一份资料的其它切片补充相关要点。 */
+    private void expandPoints(String question, Long docId, String definition, List<String> points) {
+        String q = question == null ? "" : question.replaceAll("[\\s?？。，,；;:：]", "");
+        if (q.length() < 2 || docId == null) {
+            return;
+        }
+        String defPrefix = definition.length() >= 10 ? definition.substring(0, 10) : definition;
+        for (Chunk c : chunkRepository.findByDocId(docId)) {
+            for (String raw : c.getContent().split("。")) {
+                String p = raw.trim()
+                        .replaceAll("^[、，。；：\"'（）\\s]+", "")
+                        .replaceAll("^[一二三四五六七八九十]{1,3}、[^\\s，。；]{1,12}\\s*", "");
+                if (p.length() < 8 || p.startsWith(defPrefix) || sharedBigrams(p, q) < 1) {
+                    continue;
+                }
+                String cut = shorten(p, 110);
+                if (!isComplete(p) || isHalfStart(p)) {
+                    continue;
+                }
+                boolean dup = false;
+                for (String e : points) {
+                    if (e.contains(cut.substring(0, Math.min(12, cut.length())))) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    points.add(cut);
+                }
+                if (points.size() >= 4) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** 用二元词片重合度挑选要点相关度。 */
     private int sharedBigrams(String text, String query) {
         Set<String> grams = new LinkedHashSet<>();
         for (int i = 0; i + 2 <= query.length(); i++) {
@@ -470,7 +574,15 @@ private String firstSentence(String question, String text) {
 
     private String shorten(String text, int max) {
         String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
-        return t.length() > max ? t.substring(0, max) + "…" : t;
+        if (t.length() <= max) {
+            return t;
+        }
+        String head = t.substring(0, max);
+        int cut = Math.max(head.lastIndexOf('，'), head.lastIndexOf('；'));
+        if (cut >= max * 0.6) {
+            return head.substring(0, cut) + "…";
+        }
+        return head + "…";
     }
 
     private double round(double v) {

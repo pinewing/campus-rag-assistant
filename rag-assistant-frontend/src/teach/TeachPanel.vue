@@ -42,7 +42,7 @@
           </div>
           <el-collapse v-if="courseware">
             <el-collapse-item v-for="(s, i) in courseware.slides" :key="i" :title="`第 ${i + 1} 页：${s.title}`">
-              <ul class="list"><li v-for="(it, j) in s.items" :key="j">{{ it }}</li></ul>
+              <ul class="list"><li v-for="(it, j) in s.bullets" :key="j">{{ it }}</li></ul>
             </el-collapse-item>
           </el-collapse>
         </el-card>
@@ -279,7 +279,7 @@ async function genCourseware() {
   try {
     courseware.value = await api.courseware({ subject: plan.value.subject, topic: cw.value.topic })
     coursewareText.value = courseware.value.slides
-      .map((s, i) => `第 ${i + 1} 页 ${s.title}\n` + s.items.map(it => '- ' + it).join('\n'))
+      .map((s, i) => `第 ${i + 1} 页 ${s.title}\n` + s.bullets.map(it => '- ' + it).join('\n'))
       .join('\n\n')
     ElMessage.success('课件大纲已生成')
   } catch (e) {
