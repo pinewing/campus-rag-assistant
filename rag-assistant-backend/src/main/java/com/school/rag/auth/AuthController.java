@@ -31,7 +31,7 @@ public class AuthController {
     @PostMapping("/api/auth/login")
     public ApiResponse<Map<String, Object>> login(@RequestBody Map<String, String> body) {
         Map<String, Object> result = authService.login(
-                body.get("username"), body.get("password"));
+                body.get("username"), body.get("password"), body.get("role"));
         return ApiResponse.ok(result);
     }
 

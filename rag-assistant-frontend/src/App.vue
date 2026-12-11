@@ -2,23 +2,33 @@
   <div class="page">
     <el-card v-if="!user" class="login-card">
       <h2 class="title">校园 AI 助教（RAG）</h2>
-      <div class="subtitle">学生学习 · 教师教学 · 校园办事 · 科研写作</div>
+      <div class="subtitle">学生端 · 教师端 · 后台管理端</div>
+
+      <div class="portal-picker">
+        <div v-for="p in portals" :key="p.key" :class="['portal-item', { active: portal === p.key }]" @click="pickPortal(p.key)">
+          <div class="portal-name">{{ p.label }}</div>
+          <div class="portal-desc">{{ p.desc }}</div>
+        </div>
+      </div>
+
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="登录" name="login">
+        <el-tab-pane :label="portalInfo.loginLabel" name="login">
           <el-form @submit.prevent>
             <el-form-item>
-              <el-input v-model="form.username" placeholder="用户名" />
+              <el-input v-model="form.username" :placeholder="portalInfo.accountPlaceholder" />
             </el-form-item>
             <el-form-item>
               <el-input v-model="form.password" type="password" placeholder="密码" show-password />
             </el-form-item>
-            <el-button type="primary" class="full" :loading="loading" @click="doLogin">登录</el-button>
+            <el-button type="primary" class="full" :loading="loading" @click="doLogin">
+              进入{{ portalInfo.label }}
+            </el-button>
           </el-form>
           <div class="demo">
-            演示账号：学生 stu01 / 123456 · 教师 tea01 / 123456 · 管理员 admin / 123456
+            演示账号：{{ portalInfo.demo }}；不同入口不能混用，账号角色不符会被拒绝。
           </div>
         </el-tab-pane>
-        <el-tab-pane label="注册" name="register">
+        <el-tab-pane v-if="portal === 'student'" label="学生注册" name="register">
           <el-form @submit.prevent>
             <el-form-item>
               <el-input v-model="form.username" placeholder="用户名（3-20 字符）" />
@@ -26,15 +36,16 @@
             <el-form-item>
               <el-input v-model="form.password" type="password" placeholder="密码（6-20 字符）" show-password />
             </el-form-item>
-            <el-button type="primary" class="full" :loading="loading" @click="doRegister">注册</el-button>
+            <el-button type="primary" class="full" :loading="loading" @click="doRegister">注册学生账号</el-button>
           </el-form>
+          <div class="demo">教师账号和管理员账号不开放注册，由后台管理端创建。</div>
         </el-tab-pane>
       </el-tabs>
     </el-card>
 
     <div v-else class="main">
       <div class="topbar">
-        <span class="brand">校园 AI 助教</span>
+        <span class="brand">校园 AI 助教<span class="portal-badge">{{ portalLabel(user.role) }}</span></span>
         <div class="topbar-right">
           <el-tag size="small" type="info">{{ roleText(user.role) }}</el-tag>
           <span>你好，{{ user.username }}</span>
@@ -90,17 +101,17 @@
       <TeachPanel v-else-if="nav === 'teach'" />
 
       <!-- 校园服务 -->
-      <CampusService v-else-if="nav === 'campus'" :is-admin="user.role === 'admin'" />
+      <CampusService v-else-if="nav === 'campus'" :is-admin="user.role !== 'student'" />
 
       <!-- 科研写作 -->
       <ResearchPanel v-else-if="nav === 'research'" />
 
       <!-- 课程资料 -->
       <div v-else-if="nav === 'docs'" class="panel">
-        <el-upload :auto-upload="true" :http-request="onUpload" action="#" :show-file-list="false">
+        <el-upload v-if="user.role !== 'student'" :auto-upload="true" :http-request="onUpload" action="#" :show-file-list="false">
           <el-button type="primary">上传资料（txt / md / pdf）</el-button>
         </el-upload>
-        <span class="hint">上传后需管理员在“资料审核”中通过，才能被检索引用。</span>
+        <span class="hint">{{ user.role === 'student' ? '课程资料由教师上传、管理员审核后即可检索引用。' : '上传后需管理员在管理端审核通过，才能被检索引用。' }}</span>
         <el-table :data="docs" style="margin-top: 16px" border>
           <el-table-column prop="title" label="标题" />
           <el-table-column prop="fileName" label="文件名" />
@@ -174,23 +185,16 @@ const currentDocTitle = ref('')
 const menus = computed(() => {
   const role = user.value ? user.value.role : 'student'
   if (role === 'admin') {
-    return [
-      { key: 'admin', label: '管理端' },
-      { key: 'chat', label: '智能问答' },
-      { key: 'learn', label: '学习中心' },
-      { key: 'teach', label: '教师工作台' },
-      { key: 'campus', label: '校园服务' },
-      { key: 'research', label: '科研写作' },
-      { key: 'docs', label: '课程资料' }
-    ]
+    // 后台管理端只保留治理功能，不混入教学/学习业务
+    return [{ key: 'admin', label: '管理端' }]
   }
   if (role === 'teacher') {
     return [
       { key: 'teach', label: '教师工作台' },
-      { key: 'chat', label: '智能问答' },
+      { key: 'docs', label: '课程资料' },
       { key: 'campus', label: '校园服务' },
       { key: 'research', label: '科研写作' },
-      { key: 'docs', label: '课程资料' }
+      { key: 'chat', label: '答疑预览' }
     ]
   }
   return [
@@ -201,6 +205,24 @@ const menus = computed(() => {
     { key: 'docs', label: '课程资料' }
   ]
 })
+
+const portals = [
+  { key: 'student', label: '学生端', desc: '答疑 · 学习中心 · 校园办事', loginLabel: '学生登录', demo: 'stu01 / 123456', accountPlaceholder: '学号或学生用户名' },
+  { key: 'teacher', label: '教师端', desc: '教案 · 题库组卷 · 数据评价', loginLabel: '教师登录', demo: 'tea01 / 123456', accountPlaceholder: '教师用户名' },
+  { key: 'admin', label: '后台管理端', desc: '用户 · 资料 · 问答审计', loginLabel: '管理员登录', demo: 'admin / 123456', accountPlaceholder: '管理员账号' }
+]
+const portal = ref('student')
+const portalInfo = computed(() => portals.find(p => p.key === portal.value) || portals[0])
+
+function pickPortal(key) {
+  portal.value = key
+  activeTab.value = 'login'
+  form.value = { username: '', password: '' }
+}
+
+function portalLabel(r) {
+  return { admin: '后台管理端', teacher: '教师端', student: '学生端' }[r] || ''
+}
 
 onMounted(async () => {
   if (getToken()) {
@@ -226,11 +248,11 @@ function onNav(key) {
 async function doLogin() {
   loading.value = true
   try {
-    const data = await api.login(form.value)
+    const data = await api.login({ ...form.value, role: portal.value })
     setToken(data.token)
     user.value = data
     nav.value = data.role === 'admin' ? 'admin' : data.role === 'teacher' ? 'teach' : 'chat'
-    ElMessage.success('登录成功')
+    ElMessage.success(`已进入${portalLabel(data.role)}`)
     loadDocs()
   } catch (e) {
     ElMessage.error(e.message)
@@ -242,7 +264,7 @@ async function doLogin() {
 async function doRegister() {
   loading.value = true
   try {
-    await api.register(form.value)
+    await api.register({ ...form.value, role: 'student' })
     ElMessage.success('注册成功，请登录')
     activeTab.value = 'login'
   } catch (e) {
@@ -388,6 +410,50 @@ function tagType(s) {
   font-size: 12px;
   color: #909399;
   line-height: 1.7;
+}
+.portal-picker {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.portal-item {
+  flex: 1;
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  padding: 10px 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.15s;
+  background: #fafafa;
+}
+.portal-item:hover {
+  border-color: #a0cfff;
+}
+.portal-item.active {
+  border-color: #409eff;
+  background: #ecf5ff;
+  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.12);
+}
+.portal-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+.portal-desc {
+  font-size: 11px;
+  color: #909399;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.portal-badge {
+  font-size: 12px;
+  font-weight: normal;
+  color: #409eff;
+  background: #ecf5ff;
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin-left: 8px;
+  vertical-align: middle;
 }
 .topbar {
   display: flex;

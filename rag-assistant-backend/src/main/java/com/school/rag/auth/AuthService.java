@@ -28,12 +28,21 @@ public class AuthService {
         user.setUsername(username);
         // 核心版明文存储；生产环境应使用 BCrypt 等不可逆哈希
         user.setPassword(password);
-        user.setRole(role == null || role.isBlank() ? "student" : role);
+        // 公开注册只允许学生；教师、管理员账号由管理端创建，避免自助提权
+        user.setRole("student");
         Long id = userRepository.save(user);
-        return login(username, password);
+        return login(username, password, null);
     }
 
     public Map<String, Object> login(String username, String password) {
+        return login(username, password, null);
+    }
+
+    /**
+     * 三分端登录：expectedRole 为学生 / 教师 / 管理员入口。
+     * 传了入口就必须与账号角色一致，避免学生从教师端或管理端入口登进去。
+     */
+    public Map<String, Object> login(String username, String password, String expectedRole) {
         checkCredential(username, password);
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new BusinessException("用户名或密码错误"));
@@ -43,8 +52,21 @@ public class AuthService {
         if (user.getEnabled() != null && user.getEnabled() == 0) {
             throw new BusinessException("账号已被管理员停用，请联系管理员");
         }
+        if (expectedRole != null && !expectedRole.isBlank() && !expectedRole.equals(user.getRole())) {
+            throw new BusinessException("该账号属于" + roleName(user.getRole()) + "，请从对应入口登录");
+        }
         String token = tokenService.issue(user.getId());
         return buildLoginResult(token, user);
+    }
+
+    private String roleName(String role) {
+        if ("teacher".equals(role)) {
+            return "教师端";
+        }
+        if ("admin".equals(role)) {
+            return "后台管理端";
+        }
+        return "学生端";
     }
 
     private void checkCredential(String username, String password) {
