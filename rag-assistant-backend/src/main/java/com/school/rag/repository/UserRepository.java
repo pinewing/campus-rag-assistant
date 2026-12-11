@@ -27,6 +27,8 @@ public class UserRepository {
             u.setUsername(rs.getString("username"));
             u.setPassword(rs.getString("password"));
             u.setRole(rs.getString("role"));
+            int enabled = rs.getInt("enabled");
+            u.setEnabled(rs.wasNull() ? 1 : enabled);
             u.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
             return u;
         }
@@ -48,6 +50,39 @@ public class UserRepository {
 
     public void updateRole(Long id, String role) {
         jdbc.update("UPDATE t_user SET role = ? WHERE id = ?", role, id);
+    }
+
+    public void updatePassword(Long id, String password) {
+        jdbc.update("UPDATE t_user SET password = ? WHERE id = ?", password, id);
+    }
+
+    public void updateEnabled(Long id, int enabled) {
+        jdbc.update("UPDATE t_user SET enabled = ? WHERE id = ?", enabled, id);
+    }
+
+    public void deleteById(Long id) {
+        jdbc.update("DELETE FROM t_user WHERE id = ?", id);
+    }
+
+    public int countByRole(String role) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM t_user WHERE role = ?", Integer.class, role);
+        return n == null ? 0 : n;
+    }
+
+    /** 管理端用户列表：支持按用户名模糊搜索与角色筛选。 */
+    public List<User> search(String keyword, String role) {
+        StringBuilder sql = new StringBuilder("SELECT * FROM t_user WHERE 1 = 1");
+        List<Object> args = new java.util.ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND username LIKE ?");
+            args.add("%" + keyword.trim() + "%");
+        }
+        if (role != null && !role.isBlank()) {
+            sql.append(" AND role = ?");
+            args.add(role);
+        }
+        sql.append(" ORDER BY id");
+        return jdbc.query(sql.toString(), MAPPER, args.toArray());
     }
 
     public Long save(User user) {

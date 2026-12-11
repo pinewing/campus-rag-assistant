@@ -13,6 +13,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/**
+ * 管理端接口：总览、用户管理、资料管理、问答审计。
+ * 统一要求请求头 X-Token 对应用户角色为 admin。
+ */
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
@@ -39,18 +43,36 @@ public class AdminController {
         return adminService.requireAdmin(user);
     }
 
-    @GetMapping("/users")
-    public ApiResponse<List<Map<String, Object>>> users(@RequestHeader(value = "X-Token", required = false) String token) {
+    /** 管理端总览看板。 */
+    @GetMapping("/overview")
+    public ApiResponse<Map<String, Object>> overview(@RequestHeader(value = "X-Token", required = false) String token) {
         currentAdmin(token);
-        List<Map<String, Object>> list = adminService.listUsers().stream().map(u -> {
+        return ApiResponse.ok(adminService.overview());
+    }
+
+    @GetMapping("/users")
+    public ApiResponse<List<Map<String, Object>>> users(@RequestParam(required = false) String keyword,
+                                                        @RequestParam(required = false) String role,
+                                                        @RequestHeader(value = "X-Token", required = false) String token) {
+        currentAdmin(token);
+        List<Map<String, Object>> list = adminService.searchUsers(keyword, role).stream().map(u -> {
             Map<String, Object> m = new HashMap<>();
             m.put("id", u.getId());
             m.put("username", u.getUsername());
             m.put("role", u.getRole());
+            m.put("enabled", u.getEnabled() == null ? 1 : u.getEnabled());
             m.put("createdAt", u.getCreatedAt());
             return m;
         }).collect(Collectors.toList());
         return ApiResponse.ok(list);
+    }
+
+    /** 新建账号（学生/教师/管理员）。 */
+    @PostMapping("/users")
+    public ApiResponse<Map<String, Object>> createUser(@RequestBody Map<String, String> body,
+                                                       @RequestHeader(value = "X-Token", required = false) String token) {
+        currentAdmin(token);
+        return ApiResponse.ok(adminService.createUser(body.get("username"), body.get("password"), body.get("role")));
     }
 
     @PutMapping("/users/{id}/role")
@@ -59,6 +81,33 @@ public class AdminController {
                                         @RequestHeader(value = "X-Token", required = false) String token) {
         currentAdmin(token);
         adminService.updateRole(id, body.get("role"));
+        return ApiResponse.ok(null);
+    }
+
+    @PutMapping("/users/{id}/password")
+    public ApiResponse<Void> resetPassword(@PathVariable Long id,
+                                           @RequestBody Map<String, String> body,
+                                           @RequestHeader(value = "X-Token", required = false) String token) {
+        currentAdmin(token);
+        adminService.resetPassword(id, body.get("password"));
+        return ApiResponse.ok(null);
+    }
+
+    @PutMapping("/users/{id}/status")
+    public ApiResponse<Void> setEnabled(@PathVariable Long id,
+                                        @RequestBody Map<String, Object> body,
+                                        @RequestHeader(value = "X-Token", required = false) String token) {
+        User admin = currentAdmin(token);
+        boolean enabled = Boolean.parseBoolean(String.valueOf(body.get("enabled")));
+        adminService.setEnabled(admin.getId(), id, enabled);
+        return ApiResponse.ok(null);
+    }
+
+    @DeleteMapping("/users/{id}")
+    public ApiResponse<Void> deleteUser(@PathVariable Long id,
+                                        @RequestHeader(value = "X-Token", required = false) String token) {
+        User admin = currentAdmin(token);
+        adminService.deleteUser(admin.getId(), id);
         return ApiResponse.ok(null);
     }
 
@@ -78,6 +127,14 @@ public class AdminController {
         return ApiResponse.ok(null);
     }
 
+    @DeleteMapping("/docs/{id}")
+    public ApiResponse<Void> deleteDoc(@PathVariable Long id,
+                                        @RequestHeader(value = "X-Token", required = false) String token) {
+        currentAdmin(token);
+        adminService.deleteDoc(id);
+        return ApiResponse.ok(null);
+    }
+
     @GetMapping("/stats")
     public ApiResponse<Map<String, Object>> stats(@RequestHeader(value = "X-Token", required = false) String token) {
         currentAdmin(token);
@@ -85,8 +142,17 @@ public class AdminController {
     }
 
     @GetMapping("/qa")
-    public ApiResponse<List<QaRecord>> qa(@RequestParam(defaultValue = "10") int limit,
-                                          @RequestHeader(value = "X-Token", required = false) String token) {
+    public ApiResponse<List<Map<String, Object>>> qa(@RequestParam(required = false) String keyword,
+                                                     @RequestParam(defaultValue = "20") int limit,
+                                                     @RequestHeader(value = "X-Token", required = false) String token) {
+        currentAdmin(token);
+        return ApiResponse.ok(adminService.searchQa(keyword, limit));
+    }
+
+    /** 兼容旧页面：最近问答（结构化）。 */
+    @GetMapping("/qa-recent")
+    public ApiResponse<List<QaRecord>> recentQa(@RequestParam(defaultValue = "10") int limit,
+                                                @RequestHeader(value = "X-Token", required = false) String token) {
         currentAdmin(token);
         return ApiResponse.ok(adminService.recentQa(limit));
     }

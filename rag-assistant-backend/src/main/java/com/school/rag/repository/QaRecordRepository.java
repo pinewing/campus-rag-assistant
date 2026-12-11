@@ -182,6 +182,36 @@ public class QaRecordRepository {
                 Timestamp.valueOf(from), Timestamp.valueOf(to), limit);
     }
 
+    /** 管理端问答审计：关键词模糊匹配问题或回答，带提问人与评价状态。 */
+    public List<Map<String, Object>> searchForAdmin(String keyword, int limit) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT r.id, r.question, r.answer, r.sources, r.rating, r.feedback, r.handoff, r.created_at, "
+                        + "COALESCE(u.username, '匿名') AS username "
+                        + "FROM t_qa_record r LEFT JOIN t_user u ON u.id = r.user_id WHERE 1 = 1");
+        java.util.List<Object> args = new java.util.ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (r.question LIKE ? OR r.answer LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
+        }
+        sql.append(" ORDER BY r.id DESC LIMIT ?");
+        args.add(limit);
+        return jdbc.query(sql.toString(), (rs, i) -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", rs.getLong("id"));
+            m.put("username", rs.getString("username"));
+            m.put("question", rs.getString("question"));
+            m.put("answer", rs.getString("answer"));
+            m.put("sources", rs.getString("sources"));
+            m.put("rating", rs.getInt("rating"));
+            m.put("feedback", rs.getString("feedback"));
+            m.put("handoff", rs.getInt("handoff"));
+            m.put("createdAt", rs.getTimestamp("created_at").toLocalDateTime());
+            return m;
+        }, args.toArray());
+    }
+
     /** 按时间段统计总提问量。 */
     public int countBetween(LocalDateTime from, LocalDateTime to) {
         Integer n = jdbc.queryForObject(

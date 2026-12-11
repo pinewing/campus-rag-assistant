@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS t_user (
     created_at TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 账号启用状态：1 启用 / 0 停用（管理端可停用而不用删除）
+ALTER TABLE t_user ADD COLUMN IF NOT EXISTS enabled INT DEFAULT 1;
+
 CREATE TABLE IF NOT EXISTS t_doc (
     id          BIGINT AUTO_INCREMENT PRIMARY KEY,
     title       VARCHAR(255) NOT NULL,

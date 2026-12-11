@@ -40,6 +40,9 @@ public class AuthService {
         if (!user.getPassword().equals(password)) {
             throw new BusinessException("用户名或密码错误");
         }
+        if (user.getEnabled() != null && user.getEnabled() == 0) {
+            throw new BusinessException("账号已被管理员停用，请联系管理员");
+        }
         String token = tokenService.issue(user.getId());
         return buildLoginResult(token, user);
     }

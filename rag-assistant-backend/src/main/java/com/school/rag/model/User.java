@@ -9,6 +9,8 @@ public class User {
     private String username;
     private String password;
     private String role;
+    /** 1 启用 / 0 停用；停用后不能登录，但历史数据保留。 */
+    private Integer enabled = 1;
     private LocalDateTime createdAt;
 
     public User() {
@@ -44,6 +46,14 @@ public class User {
 
     public void setRole(String role) {
         this.role = role;
+    }
+
+    public Integer getEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(Integer enabled) {
+        this.enabled = enabled;
     }
 
     public LocalDateTime getCreatedAt() {

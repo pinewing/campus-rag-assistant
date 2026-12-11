@@ -53,6 +53,10 @@ public class DocRepository {
         jdbc.update("UPDATE t_doc SET status = ? WHERE id = ?", status, id);
     }
 
+    public void deleteById(Long id) {
+        jdbc.update("DELETE FROM t_doc WHERE id = ?", id);
+    }
+
     public List<Doc> findByStatus(String status) {
         return jdbc.query("SELECT * FROM t_doc WHERE status = ? ORDER BY id DESC", MAPPER, status);
     }

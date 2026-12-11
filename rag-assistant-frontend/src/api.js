@@ -40,12 +40,24 @@ export const api = {
   handoff: (qaId, reason) => request('/api/chat/handoff', { method: 'POST', body: JSON.stringify({ qaId, reason }) }),
 
   // 后台管理
-  adminUsers: () => request('/api/admin/users'),
+  adminOverview: () => request('/api/admin/overview'),
+  adminUsers: (keyword, role) => {
+    const p = new URLSearchParams()
+    if (keyword) p.set('keyword', keyword)
+    if (role) p.set('role', role)
+    const qs = p.toString()
+    return request(qs ? `/api/admin/users?${qs}` : '/api/admin/users')
+  },
+  adminCreateUser: (data) => request('/api/admin/users', { method: 'POST', body: JSON.stringify(data) }),
+  adminResetPassword: (id, password) => request(`/api/admin/users/${id}/password`, { method: 'PUT', body: JSON.stringify({ password }) }),
+  adminSetUserStatus: (id, enabled) => request(`/api/admin/users/${id}/status`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  adminDeleteUser: (id) => request(`/api/admin/users/${id}`, { method: 'DELETE' }),
   updateUserRole: (id, role) => request(`/api/admin/users/${id}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),
   adminDocs: (status) => request(status ? `/api/admin/docs?status=${status}` : '/api/admin/docs'),
   reviewDoc: (id, status) => request(`/api/admin/docs/${id}/review`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  adminDeleteDoc: (id) => request(`/api/admin/docs/${id}`, { method: 'DELETE' }),
   adminStats: () => request('/api/admin/stats'),
-  adminQa: (limit = 10) => request(`/api/admin/qa?limit=${limit}`),
+  adminQa: (keyword = '', limit = 20) => request(`/api/admin/qa?keyword=${encodeURIComponent(keyword)}&limit=${limit}`),
 
   // 学生学习中心
   explain: (question) => request(`/api/learn/explain?question=${encodeURIComponent(question)}`),

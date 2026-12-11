@@ -44,6 +44,10 @@ public class ChunkRepository {
         return jdbc.query("SELECT * FROM t_chunk WHERE doc_id = ? ORDER BY chunk_index", MAPPER, docId);
     }
 
+    public void deleteByDocId(Long docId) {
+        jdbc.update("DELETE FROM t_chunk WHERE doc_id = ?", docId);
+    }
+
     public List<Chunk> findAll() {
         return jdbc.query("SELECT * FROM t_chunk ORDER BY id", MAPPER);
     }

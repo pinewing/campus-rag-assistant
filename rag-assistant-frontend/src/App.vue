@@ -118,13 +118,9 @@
         </el-table>
       </div>
 
-      <!-- 后台管理 -->
+      <!-- 管理端 -->
       <div v-else-if="nav === 'admin'" class="panel">
-        <el-tabs v-model="adminPane">
-          <el-tab-pane label="用户管理" name="users"><UsersPanel /></el-tab-pane>
-          <el-tab-pane label="资料审核" name="docs"><DocsPanel /></el-tab-pane>
-          <el-tab-pane label="问答统计" name="stats"><StatsPanel /></el-tab-pane>
-        </el-tabs>
+        <AdminConsole />
       </div>
     </div>
 
@@ -143,9 +139,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, getToken, setToken } from './api.js'
-import UsersPanel from './admin/UsersPanel.vue'
-import DocsPanel from './admin/DocsPanel.vue'
-import StatsPanel from './admin/StatsPanel.vue'
+import AdminConsole from './admin/AdminConsole.vue'
 import LearnCenter from './learn/LearnCenter.vue'
 import TeachPanel from './teach/TeachPanel.vue'
 import CampusService from './campus/CampusService.vue'
@@ -181,7 +175,7 @@ const menus = computed(() => {
   const role = user.value ? user.value.role : 'student'
   if (role === 'admin') {
     return [
-      { key: 'admin', label: '后台管理' },
+      { key: 'admin', label: '管理端' },
       { key: 'chat', label: '智能问答' },
       { key: 'learn', label: '学习中心' },
       { key: 'teach', label: '教师工作台' },
