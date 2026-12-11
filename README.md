@@ -2,6 +2,15 @@
 
 基于检索增强生成（RAG）的校园课程问答助手：学生上传课程资料后，可基于资料内容提问，系统检索相关切片并生成带来源引用的答案。本仓库为**核心可运行版**，RAG 的向量化、检索、生成环节当前为 Mock 占位实现，接口与抽象接口已预留，接入真实模型后无需改动上层代码。
 
+在课程问答之外，系统按**四类角色**补充了可运行的业务功能（全部本地计算，不依赖远程模型）：
+
+| 角色 | 能做什么 | 局限说明 |
+| --- | --- | --- |
+| 学生学习 | 24 小时答疑、知识点四步拆解（定义/要点/易错/练习）、适配练习推荐、自动批改、错题本、学习体检报告 | 简答题按关键词命中率初评，标注“需教师复核” |
+| 教师教学 | 教案、课件大纲、教学大纲、题库管理、自动组卷、答卷查看与分数确认、班级学习数据 | 生成内容为“资料 + 模板”结构化草稿；班级数据仅取自平台内提问与练习，不含摄像头或人脸识别 |
+| 校园办事 | 11 类常见问题知识库检索、办事工单提交与处理进度 | 知识库为示例条目，正式使用需换成校级制度文件 |
+| 科研写作 | 示例文献检索、GB/T 7714 引文生成、参考文献格式检查、语句润色 | 文献库为 10 条示例数据；润色为规则级，不做语义改写与翻译 |
+
 ## 一、技术栈
 
 | 层 | 技术 |
@@ -22,7 +31,12 @@
 │   │   ├── auth/                 # 注册、登录、Token 服务
 │   │   ├── user/  doc/  chat/    # 用户、文档入库、问答模块
 │   │   ├── admin/                # 后台管理：用户管理、资料审核、问答统计
-│   │   ├── model/                # 实体：User/Doc/Chunk/QaRecord
+│   │   ├── learn/                # 学生学习：拆解、推荐、批改、错题本、学习报告
+│   │   ├── teach/                # 教师教学：教案、课件、大纲、题库、组卷、班级数据
+│   │   ├── campus/               # 校园办事：FAQ 检索、工单
+│   │   ├── research/             # 科研写作：文献检索、引文、格式检查、润色
+│   │   ├── data/                 # 种子数据：题库、校园 FAQ、示例文献
+│   │   ├── model/                # 实体：User/Doc/Chunk/QaRecord/Question/Paper/Submission/Ticket/CampusFaq/RefDoc
 │   │   ├── repository/           # JDBC 数据访问
 │   │   └── rag/                  # RAG 抽象接口 + impl/ Mock 实现
 │   ├── src/main/resources/
@@ -32,8 +46,12 @@
 ├── rag-assistant-frontend/       # Vue3 前端
 │   ├── src/
 │   │   ├── api.js                # 接口封装
-│   │   ├── App.vue               # 登录、问答、资料管理页面
+│   │   ├── App.vue               # 登录、角色导航、智能问答、资料管理
 │   │   ├── admin/                # 后台管理面板：用户管理 / 资料审核 / 问答统计
+│   │   ├── learn/                # 学习中心：知识点拆解 / 练习批改 / 错题本 / 学习报告
+│   │   ├── teach/                # 教师工作台：备课 / 组卷批阅 / 题库 / 班级数据
+│   │   ├── campus/               # 校园服务：FAQ 检索 / 工单
+│   │   ├── research/             # 科研写作：文献检索与引文 / 格式检查 / 润色
 │   │   └── main.js
 │   └── package.json
 ├── schema/
@@ -81,6 +99,16 @@ npm run dev
 
 > 种子管理员账号由 `schema.sql` 在初始化时写入，仅供核心演示；生产环境应改用哈希密码并通过独立初始化流程创建。
 
+### 4. 演示账号与角色入口
+
+| 账号 | 密码 | 角色 | 登录后默认页面 |
+| --- | --- | --- | --- |
+| `stu01` / `stu02` / `stu03` | `123456` | 学生 | 智能问答（可切换学习中心、校园服务、科研写作、课程资料） |
+| `tea01` | `123456` | 教师 | 教师工作台（可切换智能问答、校园服务、科研写作、课程资料） |
+| `admin` | `123456` | 管理员 | 后台管理（另可见学生视图、教师工作台等全部入口） |
+
+题库（约 30 题）、校园 FAQ（20 条）、示例文献（10 条）均由 `SeedDataLoader` 在表为空时自动导入；H2 为内存库，重启会重建种子数据，但上传资料与练习记录不保留。
+
 ## 五、接口清单
 
 | 方法 | 路径 | 说明 | 鉴权 |
@@ -106,6 +134,50 @@ npm run dev
 | GET | `/api/admin/qa?limit=` | 最近问答记录 | 管理员 |
 
 **资料审核状态口径**：学生上传的资料默认为 `pending`（待审核）；只有 `approved`（已通过）资料的切片才会进入问答检索，`rejected`（已驳回）与待审核资料不参与召回。
+
+### 学生学习接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/learn/explain?question=` | 知识点四步拆解，返回 steps 与 sources |
+| GET | `/api/learn/recommend?knowledge=&subject=&count=` | 推荐练习 |
+| POST | `/api/learn/submit` | 提交作答并批改，body：`{paperId, questionIds[], answers{}}` |
+| GET | `/api/learn/wrong-book` | 错题本（按知识点归类） |
+| GET | `/api/learn/report` | 学习体检报告 |
+| GET | `/api/learn/submissions` | 我的练习记录 |
+
+### 教师教学接口（teacher / admin）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/teach/lesson-plan` | 生成教案，body：`{subject, topic, minutes}` |
+| POST | `/api/teach/courseware` | 生成课件大纲，body：`{subject, topic}` |
+| POST | `/api/teach/syllabus` | 生成教学大纲，body：`{course, weeks}` |
+| GET/POST | `/api/teach/questions` | 题库查询 / 新增题目 |
+| POST | `/api/teach/papers` | 自动组卷 |
+| GET | `/api/teach/papers`、`/api/teach/papers/{id}`、`/api/teach/papers/{id}/submissions` | 试卷列表、试卷详情、答卷列表 |
+| POST | `/api/teach/submissions/{id}/confirm` | 教师确认分数 |
+| GET | `/api/teach/class-stats` | 班级学习数据（正确率、待复核、薄弱知识点） |
+
+### 校园服务接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/campus/categories` | FAQ 分类 |
+| GET | `/api/campus/faq?q=&category=` | FAQ 检索 |
+| POST | `/api/campus/tickets` | 提交工单 |
+| GET | `/api/campus/tickets` | 我的工单 |
+| GET | `/api/campus/tickets/all` | 全部工单（管理员） |
+| PUT | `/api/campus/tickets/{id}` | 处理工单（管理员） |
+
+### 科研写作接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/research/search?q=&kind=` | 示例文献检索 |
+| POST | `/api/research/citation` | 生成 GB/T 7714 引文，body：`{authors,title,year,source,kind}` |
+| POST | `/api/research/check` | 参考文献格式检查，body：`{text}` |
+| POST | `/api/research/polish` | 语句润色，body：`{text}` |
 
 
 ## 六、接入真实模型的位置
@@ -161,3 +233,10 @@ RAG 三层均已抽象为接口，替换 `rag/impl/` 下的 Mock 实现即可：
 ## 八、已验证的链路
 
 注册 → 登录 → 上传文档（解析、切片、入库，默认待审核）→ 管理员审核通过 → 提问（仅召回已通过资料切片 → Mock 生成）→ 查看历史，全链路在本机联调通过。后台管理的用户列表/角色切换、资料审核（通过/驳回/状态筛选）、问答统计（计数卡片 + 最近记录）与越权拒绝均已验证。
+
+四类角色链路同样已在本机验证：
+
+- 学生：拆解“死锁/TCP 三次握手/过拟合/ACID/快速排序”均返回四步内容与来源；抽题 → 作答 → 自动批改（简答标注待复核）→ 错题本 → 学习报告数据一致；
+- 教师：教案、课件、大纲生成；组卷 5 题 → 学生提交 → 教师查看答卷 → 确认分数；班级统计正确率与薄弱知识点与作答记录一致；
+- 校园：分类筛选、关键词检索（如“报销”）召回对应 FAQ；工单提交 → 管理员改状态与回复；
+- 科研：文献检索、引文导出、格式检查、润色均返回结构化结果，并在页面注明数据来源与能力边界。
