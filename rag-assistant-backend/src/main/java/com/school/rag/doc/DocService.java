@@ -53,7 +53,7 @@ public class DocService {
         doc.setStatus("pending");
         Long docId = docRepository.save(doc);
 
-        List<String> chunks = splitChunks(text);
+        List<Chunk> chunks = splitChunks(text);
         for (int i = 0; i < chunks.size(); i++) {
             chunkRepository.save(docId, i, chunks.get(i));
         }
@@ -80,7 +80,7 @@ public class DocService {
         doc.setStatus("approved");
         Long docId = docRepository.save(doc);
 
-        List<String> chunks = splitChunks(text);
+        List<Chunk> chunks = splitChunks(text);
         for (int i = 0; i < chunks.size(); i++) {
             chunkRepository.save(docId, i, chunks.get(i));
         }
@@ -107,13 +107,23 @@ public class DocService {
         }
     }
 
-    /** 按句子边界切片：每片在句末标点结束、下一片从完整句子开头，避免把句子切成半句。 */
-    private List<String> splitChunks(String text) {
-        List<String> chunks = new ArrayList<>();
+    /** 按句子边界切片：每片在句末标点结束、下一片从完整句子开头，避免把句子切成半句。
+     *  同时记录该片所属的小节标题与行号范围，供答案定位出处。 */
+    private List<Chunk> splitChunks(String text) {
+        List<Chunk> chunks = new ArrayList<>();
         String t = text.replaceAll("\r\n", "\n").trim();
         if (t.isEmpty()) {
             return chunks;
         }
+        List<int[]> lineStarts = new ArrayList<>();
+        lineStarts.add(new int[] { 0, 1 });
+        for (int i = 0; i < t.length(); i++) {
+            if (t.charAt(i) == '\n') {
+                lineStarts.add(new int[] { i + 1, lineStarts.size() + 1 });
+            }
+        }
+        List<int[]> headings = findHeadings(t, lineStarts);
+
         int start = 0;
         while (start < t.length()) {
             int end = Math.min(start + chunkSize, t.length());
@@ -131,9 +141,19 @@ public class DocService {
             if (end <= start) {
                 end = Math.min(start + chunkSize, t.length());
             }
+            // 有段落空行时优先在段落边界切片：问答对、条目式资料不会被拦腰截断
+            int para = t.indexOf("\n\n", start);
+            if (para > start + 20 && para < end) {
+                end = para;
+            }
             String piece = t.substring(start, end).trim();
             if (!piece.isEmpty()) {
-                chunks.add(piece);
+                Chunk chunk = new Chunk();
+                chunk.setContent(piece);
+                chunk.setSection(sectionAt(t, lineStarts, headings, start));
+                chunk.setLineStart(lineOf(lineStarts, start));
+                chunk.setLineEnd(lineOf(lineStarts, Math.max(start, end - 1)));
+                chunks.add(chunk);
             }
             start = end;
             while (start < t.length() && Character.isWhitespace(t.charAt(start))) {
@@ -141,6 +161,68 @@ public class DocService {
             }
         }
         return chunks;
+    }
+
+    /** 找出可作为小节的标题行：Markdown # 标题、第 X 章/节、一、二、 编号行。 */
+    private List<int[]> findHeadings(String t, List<int[]> lineStarts) {
+        List<int[]> headings = new ArrayList<>();
+        for (int[] ls : lineStarts) {
+            int from = ls[0];
+            int to = t.indexOf('\n', from);
+            if (to < 0) {
+                to = t.length();
+            }
+            String line = t.substring(from, to).trim();
+            if (line.isEmpty() || line.length() > 40) {
+                continue;
+            }
+            String clean = line.replaceAll("^#+\\s*", "").trim();
+            boolean isHeading = line.startsWith("#")
+                    || clean.matches("^第[一二三四五六七八九十百零\\d]+[章节讲篇部分].*")
+                    || clean.matches("^[一二三四五六七八九十]{1,3}、.*")
+                    || clean.matches("^[一-龥]{2,8}[：:]$");
+            // 题干、选项等以阿拉伯数字编号的行不算小节标题
+            if (isHeading && clean.matches("^\\d+\\s*[.、].*")) {
+                isHeading = false;
+            }
+            if (isHeading) {
+                headings.add(new int[] { from, clean.length() > 40 ? 40 : clean.length() });
+            }
+        }
+        return headings;
+    }
+
+    /** 取起始位置之前最近的一个标题作为该片所属小节。 */
+    private String sectionAt(String t, List<int[]> lineStarts, List<int[]> headings, int pos) {
+        int[] best = null;
+        for (int[] h : headings) {
+            if (h[0] <= pos) {
+                best = h;
+            } else {
+                break;
+            }
+        }
+        if (best == null) {
+            return "正文";
+        }
+        int to = t.indexOf('\n', best[0]);
+        if (to < 0) {
+            to = t.length();
+        }
+        return t.substring(best[0], to).replaceAll("^#+\\s*", "").trim();
+    }
+
+    /** 字符位置对应的行号（从 1 开始）。 */
+    private int lineOf(List<int[]> lineStarts, int pos) {
+        int line = 1;
+        for (int[] ls : lineStarts) {
+            if (ls[0] <= pos) {
+                line = ls[1];
+            } else {
+                break;
+            }
+        }
+        return line;
     }
 
     /** 在 [from, to) 内从后往前找最后一个句末标点，返回其后的位置；找不到返回 -1。 */

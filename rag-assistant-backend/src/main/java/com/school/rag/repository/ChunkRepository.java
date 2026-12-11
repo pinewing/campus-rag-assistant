@@ -26,13 +26,18 @@ public class ChunkRepository {
             c.setDocId(rs.getLong("doc_id"));
             c.setChunkIndex(rs.getInt("chunk_index"));
             c.setContent(rs.getString("content"));
+            c.setSection(rs.getString("section"));
+            int ls = rs.getInt("line_start");
+            c.setLineStart(rs.wasNull() ? null : ls);
+            int le = rs.getInt("line_end");
+            c.setLineEnd(rs.wasNull() ? null : le);
             return c;
         }
     };
 
-    public void save(Long docId, Integer index, String content) {
-        jdbc.update("INSERT INTO t_chunk(doc_id, chunk_index, content) VALUES (?, ?, ?)",
-                docId, index, content);
+    public void save(Long docId, Integer index, Chunk chunk) {
+        jdbc.update("INSERT INTO t_chunk(doc_id, chunk_index, content, section, line_start, line_end) VALUES (?, ?, ?, ?, ?, ?)",
+                docId, index, chunk.getContent(), chunk.getSection(), chunk.getLineStart(), chunk.getLineEnd());
     }
 
     public List<Chunk> findByDocId(Long docId) {

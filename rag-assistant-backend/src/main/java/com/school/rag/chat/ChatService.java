@@ -54,6 +54,11 @@ public class ChatService {
         float[] queryEmbedding = embeddingClient.embed(question);
         List<Chunk> contexts = vectorStore.search(queryEmbedding, question, topK);
 
+        // 补上资料标题，便于答案与来源标注“哪份资料 · 哪一节 · 第几行”
+        for (Chunk c : contexts) {
+            docRepository.findById(c.getDocId()).ifPresent(doc -> c.setDocTitle(doc.getTitle()));
+        }
+
         LlmClient llm = chooseLlm(useRemoteLlm);
         String answer = llm.generate(question, contexts);
 
@@ -64,7 +69,11 @@ public class ChatService {
             source.put("docId", c.getDocId());
             source.put("chunkIndex", c.getChunkIndex());
             source.put("content", c.getContent());
-            docRepository.findById(c.getDocId()).ifPresent(doc -> source.put("title", doc.getTitle()));
+            source.put("title", c.getDocTitle());
+            source.put("section", c.getSection());
+            source.put("lineStart", c.getLineStart());
+            source.put("lineEnd", c.getLineEnd());
+            source.put("locator", locator(c));
             sources.add(source);
         }
 
@@ -83,6 +92,23 @@ public class ChatService {
 
     public List<QaRecord> history(Long userId) {
         return qaRecordRepository.findByUserId(userId);
+    }
+
+    /** 出处文本：“操作系统 · 四、死锁 · 第 96-118 行”。 */
+    private String locator(Chunk c) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(c.getDocTitle() == null ? "未知资料" : c.getDocTitle());
+        if (c.getSection() != null && !c.getSection().isBlank()) {
+            sb.append(" · ").append(c.getSection());
+        }
+        if (c.getLineStart() != null) {
+            sb.append(" · 第 ").append(c.getLineStart());
+            if (c.getLineEnd() != null && !c.getLineEnd().equals(c.getLineStart())) {
+                sb.append("-").append(c.getLineEnd());
+            }
+            sb.append(" 行");
+        }
+        return sb.toString();
     }
 
     /** 选择生成器：用户确认调用远程模型且远程客户端可用时走远程，否则本地兜底。 */

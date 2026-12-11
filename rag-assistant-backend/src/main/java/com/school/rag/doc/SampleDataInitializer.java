@@ -40,8 +40,12 @@ public class SampleDataInitializer implements ApplicationRunner {
 
         Resource[] resources;
         try {
-            resources = new PathMatchingResourcePatternResolver()
-                    .getResources("classpath*:sample-materials/*.txt");
+            PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+            Resource[] txt = resolver.getResources("classpath*:sample-materials/*.txt");
+            Resource[] md = resolver.getResources("classpath*:sample-materials/*.md");
+            resources = new Resource[txt.length + md.length];
+            System.arraycopy(txt, 0, resources, 0, txt.length);
+            System.arraycopy(md, 0, resources, txt.length, md.length);
         } catch (Exception e) {
             log.warn("扫描预置课程资料失败：{}", e.getMessage());
             return;

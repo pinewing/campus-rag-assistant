@@ -43,16 +43,42 @@ public class MockVectorStore implements VectorStore {
         Set<Long> approvedDocIds = docRepository.findByStatus("approved").stream()
                 .map(Doc::getId)
                 .collect(Collectors.toSet());
+        // 习题集类资料只作为练习补充，不抢讲义/问答的位置
+        Set<Long> exerciseDocIds = docRepository.findByStatus("approved").stream()
+                .filter(d -> d.getTitle() != null && d.getTitle().contains("习题"))
+                .map(Doc::getId)
+                .collect(Collectors.toSet());
         List<Chunk> all = chunkRepository.findAll().stream()
                 .filter(c -> approvedDocIds.contains(c.getDocId()))
                 .collect(Collectors.toList());
         if (all.isEmpty()) {
             return new ArrayList<>();
         }
+        List<Chunk> result = collect(all, queryText, exerciseDocIds, topK);
+        // 核心名词没有命中任何切片时（例如问法用词与资料不同），退回纯词片匹配再试一次
+        if (result.isEmpty() && !headOf(queryText).isEmpty()) {
+            result = match(all, queryText, exerciseDocIds, false, topK);
+        }
+        return result;
+    }
+
+    private List<Chunk> collect(List<Chunk> all, String queryText, Set<Long> exerciseDocIds, int topK) {
+        return match(all, queryText, exerciseDocIds, true, topK);
+    }
+
+    private List<Chunk> match(List<Chunk> all, String queryText, Set<Long> exerciseDocIds, boolean useHead, int topK) {
         Set<String> queryGrams = bigrams(stripStopWords(queryText));
+        String head = useHead ? headOf(queryText).toLowerCase() : "";
         List<Scored> scored = new ArrayList<>();
         for (Chunk chunk : all) {
-            Set<String> chunkGrams = bigrams(chunk.getContent());
+            String contentLower = chunk.getContent().toLowerCase();
+            // 切片里常有“TCP 三次握手”这类被空格拆开的词，去掉空白后再切二元组，避免整词被割裂
+            Set<String> chunkGrams = bigrams(chunk.getContent().replaceAll("\\s+", ""));
+            // 提问的核心名词没有出现在切片里，说明不是同一话题，直接跳过
+            if (!head.isEmpty() && !contentLower.contains(head)) {
+                scored.add(new Scored(chunk, 0));
+                continue;
+            }
             int hit = 0;
             for (String g : queryGrams) {
                 if (chunkGrams.contains(g)) {
@@ -65,6 +91,10 @@ public class MockVectorStore implements VectorStore {
                 continue;
             }
             double score = overlapScore(queryGrams, chunkGrams);
+            // 习题集是练习材料，同样相关时让讲义、问答与大纲优先
+            if (exerciseDocIds.contains(chunk.getDocId())) {
+                score *= 0.85;
+            }
             scored.add(new Scored(chunk, score));
         }
         scored.sort((a, b) -> Double.compare(b.score, a.score));
@@ -89,7 +119,7 @@ public class MockVectorStore implements VectorStore {
     /** 中文疑问词与虚词：检索前剔除，避免“什么/怎么/区别”这类词把无关切片也匹配上。 */
     private static final String[] STOP_WORDS = {
             "什么", "怎么", "怎样", "如何", "为什么", "哪些", "哪个", "哪里", "请问", "请",
-            "一下", "可以", "能否", "是不是", "有没有", "以及", "和", "与", "及",
+            "一下", "可以", "能否", "是不是", "有没有", "以及",
             "的区别", "区别", "不同", "介绍", "讲讲", "说说", "简单", "主要", "一般",
             "通常", "需要", "应该", "多少", "几个", "有哪", "是什么", "是", "的", "了",
             "吗", "呢", "啊", "我", "你", "它", "这", "那", "帮", "给"
@@ -120,6 +150,16 @@ public class MockVectorStore implements VectorStore {
             }
         }
         return (double) hit / queryGrams.size();
+    }
+
+    /** 取提问的核心名词（去掉疑问词与虚词后的前两个字）。 */
+    private String headOf(String queryText) {
+        String q = stripStopWords(queryText);
+        q = q.replaceAll("[\\s?？。，,；;:：！!、]", "");
+        if (q.length() < 2) {
+            return q;
+        }
+        return q.substring(0, 2);
     }
 
     private Set<String> bigrams(String text) {

@@ -9,6 +9,10 @@ public class Chunk {
     private Long docId;
     private Integer chunkIndex;
     private String content;
+    private String section;
+    private Integer lineStart;
+    private Integer lineEnd;
+    private String docTitle;
     private LocalDateTime createdAt;
 
     public Long getId() {
@@ -41,6 +45,38 @@ public class Chunk {
 
     public void setContent(String content) {
         this.content = content;
+    }
+
+    public String getSection() {
+        return section;
+    }
+
+    public void setSection(String section) {
+        this.section = section;
+    }
+
+    public Integer getLineStart() {
+        return lineStart;
+    }
+
+    public void setLineStart(Integer lineStart) {
+        this.lineStart = lineStart;
+    }
+
+    public Integer getLineEnd() {
+        return lineEnd;
+    }
+
+    public void setLineEnd(Integer lineEnd) {
+        this.lineEnd = lineEnd;
+    }
+
+    public String getDocTitle() {
+        return docTitle;
+    }
+
+    public void setDocTitle(String docTitle) {
+        this.docTitle = docTitle;
     }
 
     public LocalDateTime getCreatedAt() {

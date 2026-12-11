@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS t_chunk (
     doc_id      BIGINT      NOT NULL,
     chunk_index INT         NOT NULL,
     content     TEXT        NOT NULL,
+    section     VARCHAR(200),
+    line_start  INT,
+    line_end    INT,
     created_at  TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_chunk_doc (doc_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -182,8 +182,24 @@ public class LearnService {
         List<Map<String, Object>> sources = new ArrayList<>();
         for (Chunk c : contexts) {
             Map<String, Object> s = new LinkedHashMap<>();
-            s.put("title", docRepository.findById(c.getDocId()).map(Doc::getTitle).orElse("课程资料"));
+            String title = docRepository.findById(c.getDocId()).map(Doc::getTitle).orElse("课程资料");
+            s.put("title", title);
             s.put("chunkIndex", c.getChunkIndex());
+            s.put("section", c.getSection());
+            s.put("lineStart", c.getLineStart());
+            s.put("lineEnd", c.getLineEnd());
+            StringBuilder loc = new StringBuilder(title);
+            if (c.getSection() != null && !c.getSection().isBlank()) {
+                loc.append(" · ").append(c.getSection());
+            }
+            if (c.getLineStart() != null) {
+                loc.append(" · 第 ").append(c.getLineStart());
+                if (c.getLineEnd() != null && !c.getLineEnd().equals(c.getLineStart())) {
+                    loc.append("-").append(c.getLineEnd());
+                }
+                loc.append(" 行");
+            }
+            s.put("locator", loc.toString());
             s.put("content", shorten(c.getContent(), 120));
             sources.add(s);
         }
