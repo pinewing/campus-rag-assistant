@@ -20,6 +20,11 @@ import com.school.rag.repository.SubmissionRepository;
 import com.school.rag.repository.UserRepository;
 import org.springframework.stereotype.Service;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -487,5 +492,136 @@ public class TeachService {
         } catch (Exception e) {
             return new ArrayList<>();
         }
+    }
+
+    /** 教师看板：近 N 天高频问题，附命中情况与出处；未命中资料的单独计数，提示补资料。 */
+    public Map<String, Object> hotQuestions(int days) {
+        int d = days <= 0 ? 1 : Math.min(days, 90);
+        LocalDateTime to = LocalDate.now().plusDays(1).atStartOfDay();
+        LocalDateTime from = to.minusDays(d);
+        List<Map<String, Object>> logs = qaRecordRepository.findLog(from, to);
+        // 同一问法取最近一条的命中文档作为出处
+        Map<String, String> locatorOf = new LinkedHashMap<>();
+        Map<String, Boolean> hitOf = new LinkedHashMap<>();
+        for (Map<String, Object> log : logs) {
+            String q = String.valueOf(log.get("question")).trim();
+            if (locatorOf.containsKey(q)) {
+                continue;
+            }
+            String loc = firstLocator(log.get("sources"));
+            locatorOf.put(q, loc);
+            hitOf.put(q, !loc.isEmpty());
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        int miss = 0;
+        for (Map<String, Object> row : qaRecordRepository.hotBetween(from, to, 30)) {
+            String q = String.valueOf(row.get("question")).trim();
+            boolean hit = hitOf.getOrDefault(q, false);
+            if (!hit) {
+                miss++;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("question", q);
+            item.put("count", row.get("count"));
+            item.put("lastAt", row.get("lastAt"));
+            item.put("hit", hit);
+            item.put("locator", locatorOf.getOrDefault(q, ""));
+            items.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("from", from.toLocalDate().toString());
+        result.put("to", LocalDate.now().toString());
+        result.put("days", d);
+        result.put("total", logs.size());
+        result.put("distinct", items.size());
+        result.put("missCount", miss);
+        result.put("items", items);
+        return result;
+    }
+
+    /** 导出提问日志 CSV：时间、账号、问题、是否命中资料、出处。 */
+    public String questionLogCsv(int days) {
+        int d = days <= 0 ? 7 : Math.min(days, 365);
+        LocalDateTime to = LocalDate.now().plusDays(1).atStartOfDay();
+        LocalDateTime from = to.minusDays(d);
+        StringBuilder sb = new StringBuilder();
+        sb.append("提问时间,提问账号,问题,是否命中课程资料,出处\n");
+        for (Map<String, Object> log : qaRecordRepository.findLog(from, to)) {
+            String loc = firstLocator(log.get("sources"));
+            sb.append(csv(String.valueOf(log.get("time")).replace('T', ' '))).append(',')
+                    .append(csv(String.valueOf(log.get("username")))).append(',')
+                    .append(csv(String.valueOf(log.get("question")))).append(',')
+                    .append(loc.isEmpty() ? "否（未命中资料）" : "是").append(',')
+                    .append(csv(loc)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 答疑入口地址：本机地址 + 局域网地址，老师据此做二维码发给学生。 */
+    public Map<String, Object> entryInfo(String appPort) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        String port = appPort == null || appPort.isBlank() ? "5173" : appPort;
+        info.put("localUrl", "http://localhost:" + port + "/");
+        info.put("lanUrl", "http://" + lanIp() + ":" + port + "/");
+        info.put("tip", "手机与电脑连同一校园网，扫码即可进入；学生用学号账号登录。");
+        return info;
+    }
+
+    private String firstLocator(Object sourcesJson) {
+        if (sourcesJson == null) {
+            return "";
+        }
+        String json = String.valueOf(sourcesJson);
+        if (json.isBlank() || "[]".equals(json.trim())) {
+            return "";
+        }
+        try {
+            List<Map<String, Object>> list = objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() { });
+            if (list.isEmpty()) {
+                return "";
+            }
+            Object loc = list.get(0).get("locator");
+            if (loc != null) {
+                return String.valueOf(loc);
+            }
+            Object title = list.get(0).get("title");
+            return title == null ? "" : String.valueOf(title);
+        } catch (Exception e) {
+            // 兼容早期按 Java Map 的 toString 存库的记录：locator=xxx, title=yyy
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("locator=([^,}\\]]+)")
+                    .matcher(json);
+            if (m.find()) {
+                return m.group(1).trim();
+            }
+            return "";
+        }
+    }
+
+    private String csv(String v) {
+        String s = v == null ? "" : v;
+        if (s.contains(",") || s.contains("\"") || s.contains("\n")) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
+
+    /** 取本机第一个非回环 IPv4 地址，用于生成局域网访问链接。 */
+    private String lanIp() {
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (nif.isLoopback() || !nif.isUp()) {
+                    continue;
+                }
+                for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
+                    if (addr instanceof Inet4Address && addr.isSiteLocalAddress()) {
+                        return addr.getHostAddress();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 取不到就用回环地址
+        }
+        return "localhost";
     }
 }

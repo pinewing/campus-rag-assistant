@@ -1,5 +1,6 @@
 package com.school.rag.chat;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.school.rag.common.BusinessException;
 import com.school.rag.model.Chunk;
 import com.school.rag.model.QaRecord;
@@ -28,6 +29,7 @@ public class ChatService {
     private final ObjectProvider<RemoteLlmClient> remoteLlmProvider;
     private final QaRecordRepository qaRecordRepository;
     private final DocRepository docRepository;
+    private final ObjectMapper objectMapper;
 
     @Value("${rag.top-k:3}")
     private int topK;
@@ -37,13 +39,15 @@ public class ChatService {
                        MockLlmClient fallbackLlm,
                        ObjectProvider<RemoteLlmClient> remoteLlmProvider,
                        QaRecordRepository qaRecordRepository,
-                       DocRepository docRepository) {
+                       DocRepository docRepository,
+                       ObjectMapper objectMapper) {
         this.embeddingClient = embeddingClient;
         this.vectorStore = vectorStore;
         this.fallbackLlm = fallbackLlm;
         this.remoteLlmProvider = remoteLlmProvider;
         this.qaRecordRepository = qaRecordRepository;
         this.docRepository = docRepository;
+        this.objectMapper = objectMapper;
     }
 
     /** RAG 在线问答：向量化 → 检索召回 → 生成答案 → 记录历史。 */
@@ -81,7 +85,7 @@ public class ChatService {
         record.setUserId(userId);
         record.setQuestion(question);
         record.setAnswer(answer);
-        record.setSources(sources.toString());
+        record.setSources(toJson(sources));
         qaRecordRepository.save(record);
 
         Map<String, Object> result = new HashMap<>();
@@ -92,6 +96,15 @@ public class ChatService {
 
     public List<QaRecord> history(Long userId) {
         return qaRecordRepository.findByUserId(userId);
+    }
+
+    /** 来源列表按 JSON 存库，导出日志时能直接解析出出处。 */
+    private String toJson(List<Map<String, Object>> sources) {
+        try {
+            return objectMapper.writeValueAsString(sources);
+        } catch (Exception e) {
+            return "[]";
+        }
     }
 
     /** 出处文本：“操作系统 · 四、死锁 · 第 96-118 行”。 */

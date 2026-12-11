@@ -212,13 +212,87 @@
           <el-table-column prop="accuracy" label="班级正确率(%)" width="140" />
         </el-table>
       </el-tab-pane>
+
+      <!-- 答疑运营：入口二维码 + 高频问题 + 日志导出 -->
+      <el-tab-pane label="答疑运营" name="ops">
+        <el-alert type="info" :closable="false" show-icon
+          title="课前把入口二维码放进预习材料，课后附在作业里；课中看“今日高频问题”调整讲授重点；每周导出一次提问日志。" />
+
+        <el-card class="mt" shadow="never">
+          <template #header><b>答疑入口二维码（可打印/贴进预习材料与作业）</b></template>
+          <div class="row">
+            <el-radio-group v-model="entry.useLan" @change="refreshQr">
+              <el-radio-button :value="true">局域网地址（学生手机扫码用）</el-radio-button>
+              <el-radio-button :value="false">本机地址（自己电脑打开）</el-radio-button>
+            </el-radio-group>
+            <el-button @click="refreshQr">刷新</el-button>
+          </div>
+          <div class="qrbox">
+            <img v-if="qrDataUrl" :src="qrDataUrl" alt="答疑入口二维码" class="qr" />
+            <div class="qrinfo">
+              <div class="qrurl">{{ currentEntryUrl }}</div>
+              <div class="hint">{{ entry.tip }}</div>
+              <div class="row">
+                <el-button size="small" @click="copyText(entryText)">复制入口文案</el-button>
+                <el-button size="small" @click="downloadQr">下载二维码 PNG</el-button>
+              </div>
+              <div class="hint">若学生扫码打不开：确认手机与电脑在同一校园网，或改用学校统一域名部署。</div>
+            </div>
+          </div>
+        </el-card>
+
+        <el-card class="mt" shadow="never">
+          <template #header>
+            <b>高频问题看板</b>
+            <el-select v-model="hotDays" size="small" class="ml8" style="width: 120px" @change="loadHot">
+              <el-option label="今天" :value="1" />
+              <el-option label="近 7 天" :value="7" />
+              <el-option label="近 30 天" :value="30" />
+            </el-select>
+            <el-button link type="primary" class="ml8" @click="loadHot">刷新</el-button>
+          </template>
+          <div v-if="hot" class="row">
+            <span class="hint">{{ hot.from }} 至 {{ hot.to }}：共 {{ hot.total }} 次提问，{{ hot.distinct }} 个不同问题</span>
+            <el-tag v-if="hot.missCount" type="warning" size="small">其中 {{ hot.missCount }} 个问题没命中课程资料，建议补资料或补问答对</el-tag>
+            <el-tag v-else type="success" size="small">全部命中课程资料</el-tag>
+          </div>
+          <el-table :data="hot ? hot.items : []" border size="small" class="mt">
+            <el-table-column type="index" width="55" />
+            <el-table-column prop="question" label="问题" />
+            <el-table-column prop="count" label="次数" width="70" />
+            <el-table-column label="最近提问" width="160">
+              <template #default="{ row }">{{ fmt(row.lastAt) }}</template>
+            </el-table-column>
+            <el-table-column label="命中资料" width="100">
+              <template #default="{ row }">
+                <el-tag :type="row.hit ? 'success' : 'warning'" size="small">{{ row.hit ? '已命中' : '未命中' }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="locator" label="出处" />
+          </el-table>
+        </el-card>
+
+        <el-card class="mt" shadow="never">
+          <template #header><b>每周导出提问日志</b></template>
+          <div class="row">
+            <el-select v-model="exportDays" style="width: 140px">
+              <el-option label="近 7 天" :value="7" />
+              <el-option label="近 14 天" :value="14" />
+              <el-option label="近 30 天" :value="30" />
+            </el-select>
+            <el-button type="primary" :loading="exporting" @click="exportLog">导出 CSV</el-button>
+            <span class="hint">列：提问时间 / 提问账号 / 问题 / 是否命中课程资料 / 出处，Excel 可直接打开。</span>
+          </div>
+        </el-card>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
+import QRCode from 'qrcode'
 import { api } from '../api.js'
 
 const subjects = ['操作系统', '计算机网络', '数据结构与算法', '数据库基础', '计算机组成原理',
@@ -258,9 +332,24 @@ const savingQ = ref(false)
 const stats = ref(null)
 const loadingStats = ref(false)
 
+// 答疑运营
+const entry = ref({ useLan: true, lanUrl: '', localUrl: '', tip: '' })
+const qrDataUrl = ref('')
+const hot = ref(null)
+const hotDays = ref(1)
+const exportDays = ref(7)
+const exporting = ref(false)
+
+const currentEntryUrl = computed(() =>
+  entry.value.useLan ? (entry.value.lanUrl || 'http://localhost:5173/') : (entry.value.localUrl || 'http://localhost:5173/'))
+const entryText = computed(() =>
+  `【${'课程答疑入口'}】遇到问题随时问 AI 助教：${currentEntryUrl.value} ，用学号账号登录即可提问，答案会标注课程资料出处。`)
+
 onMounted(() => {
   loadQuestions()
   loadPapers()
+  loadEntry()
+  loadHot()
 })
 
 async function genPlan() {
@@ -381,10 +470,6 @@ async function loadStats() {
   }
 }
 
-function typeText(t) {
-  return { single: '单选', judge: '判断', short: '简答' }[t] || t
-}
-
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text)
@@ -392,6 +477,63 @@ async function copyText(text) {
   } catch (e) {
     ElMessage.warning('浏览器未授权剪贴板，请手动选择复制')
   }
+}
+
+// ---- 答疑运营 ----
+async function loadEntry() {
+  try {
+    entry.value = { ...entry.value, ...(await api.entryInfo(5173)) }
+    refreshQr()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function refreshQr() {
+  try {
+    qrDataUrl.value = await QRCode.toDataURL(currentEntryUrl.value, { width: 300, margin: 1 })
+  } catch (e) {
+    ElMessage.error('二维码生成失败：' + e.message)
+  }
+}
+
+function downloadQr() {
+  if (!qrDataUrl.value) return
+  const a = document.createElement('a')
+  a.href = qrDataUrl.value
+  a.download = '答疑入口二维码.png'
+  a.click()
+}
+
+async function loadHot() {
+  try {
+    hot.value = await api.hotQuestions(hotDays.value)
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function exportLog() {
+  exporting.value = true
+  try {
+    const blob = await api.exportQuestionLog(exportDays.value)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `提问日志-近${exportDays.value}天-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('已导出 CSV')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    exporting.value = false
+  }
+}
+
+function fmt(t) {
+  if (!t) return ''
+  return String(t).replace('T', ' ').slice(0, 16)
 }
 </script>
 
@@ -468,5 +610,29 @@ async function copyText(text) {
 .stats .lbl {
   font-size: 12px;
   color: #909399;
+}
+.qrbox {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.qr {
+  width: 180px;
+  height: 180px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 6px;
+  background: #fff;
+}
+.qrinfo {
+  min-width: 320px;
+  flex: 1;
+}
+.qrurl {
+  font-family: Consolas, monospace;
+  font-size: 15px;
+  color: #303133;
+  margin-bottom: 4px;
 }
 </style>

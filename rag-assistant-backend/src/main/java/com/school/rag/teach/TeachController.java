@@ -5,6 +5,8 @@ import com.school.rag.common.ApiResponse;
 import com.school.rag.model.Paper;
 import com.school.rag.model.Question;
 import com.school.rag.model.User;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -109,6 +111,38 @@ public class TeachController {
     public ApiResponse<Map<String, Object>> classStats(@RequestHeader(value = "X-Token", required = false) String token) {
         currentUser.requireRole(token, "teacher", "admin");
         return ApiResponse.ok(teachService.classStats());
+    }
+
+    /** 课中看板：近 N 天（默认今天）高频问题，供老师调整讲授重点。 */
+    @GetMapping("/hot-questions")
+    public ApiResponse<Map<String, Object>> hotQuestions(@RequestParam(required = false) Integer days,
+                                                         @RequestHeader(value = "X-Token", required = false) String token) {
+        currentUser.requireRole(token, "teacher", "admin");
+        return ApiResponse.ok(teachService.hotQuestions(days == null ? 1 : days));
+    }
+
+    /** 每周导出提问日志（CSV，带 BOM，Excel 直接打开不乱码）。 */
+    @GetMapping("/question-log")
+    public ResponseEntity<byte[]> questionLog(@RequestParam(required = false) Integer days,
+                                              @RequestHeader(value = "X-Token", required = false) String token) {
+        currentUser.requireRole(token, "teacher", "admin");
+        int d = days == null ? 7 : days;
+        String csv = "\ufeff" + teachService.questionLogCsv(d);
+        String name = "提问日志-近" + d + "天-" + java.time.LocalDate.now() + ".csv";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_TYPE, "text/csv; charset=UTF-8")
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"question-log.csv\"; filename*=UTF-8''"
+                                + java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8))
+                .body(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** 答疑入口地址：本机与局域网地址，供老师生成课前/作业里的二维码。 */
+    @GetMapping("/entry-info")
+    public ApiResponse<Map<String, Object>> entryInfo(@RequestParam(required = false) String port,
+                                                      @RequestHeader(value = "X-Token", required = false) String token) {
+        currentUser.requireRole(token, "teacher", "admin");
+        return ApiResponse.ok(teachService.entryInfo(port));
     }
 
     private String str(Map<String, Object> body, String key) {

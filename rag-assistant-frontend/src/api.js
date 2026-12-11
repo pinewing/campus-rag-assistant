@@ -71,6 +71,16 @@ export const api = {
   paperSubmissions: (id) => request(`/api/teach/papers/${id}/submissions`),
   confirmSubmission: (id, scores) => request(`/api/teach/submissions/${id}/confirm`, { method: 'POST', body: JSON.stringify({ scores }) }),
   classStats: () => request('/api/teach/class-stats'),
+  hotQuestions: (days = 1) => request(`/api/teach/hot-questions?days=${days}`),
+  entryInfo: (port = 5173) => request(`/api/teach/entry-info?port=${port}`),
+  exportQuestionLog: async (days = 7) => {
+    const token = getToken()
+    const resp = await fetch(`/api/teach/question-log?days=${days}`, {
+      headers: token ? { 'X-Token': token } : {}
+    })
+    if (!resp.ok) throw new Error('导出失败，请确认已用教师账号登录')
+    return resp.blob()
+  },
 
   // 校园服务
   campusCategories: () => request('/api/campus/categories'),
