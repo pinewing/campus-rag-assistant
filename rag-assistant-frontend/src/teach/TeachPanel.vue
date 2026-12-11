@@ -1,6 +1,6 @@
 <template>
   <div class="teach">
-    <el-tabs v-model="tab">
+    <el-tabs v-model="tab" @tab-change="relayout">
       <!-- 备课 -->
       <el-tab-pane label="备课：教案/课件/大纲" name="prepare">
         <el-alert type="info" :closable="false" show-icon
@@ -143,7 +143,7 @@
           <el-button @click="loadQuestions">刷新</el-button>
           <span class="hint">共 {{ questions.length }} 题</span>
         </div>
-        <el-table :data="questions" border size="small" max-height="360">
+        <el-table ref="bankTable" :data="questions" border size="small" max-height="360">
           <el-table-column prop="id" label="ID" width="60" />
           <el-table-column prop="stem" label="题干" min-width="260" show-overflow-tooltip />
           <el-table-column label="题型" width="80">
@@ -349,7 +349,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, nextTick, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import QRCode from 'qrcode'
 import { api } from '../api.js'
@@ -357,6 +357,27 @@ import { api } from '../api.js'
 const subjects = ['操作系统', '计算机网络', '数据结构与算法', '数据库基础', '计算机组成原理',
   '软件工程', '程序设计语言基础', '机器学习入门']
 const tab = ref('prepare')
+
+/**
+ * Element Plus 的表格在隐藏的 tab 里挂载时拿到的高度是 0，
+ * 切回来只显示表头不显示数据行（题库的 max-height 表格必现）。
+ * 切 tab 后强制重算一次布局即可。
+ */
+const bankTable = ref(null)
+function relayout(name) {
+  nextTick(() => {
+    if (bankTable.value && bankTable.value.doLayout) bankTable.value.doLayout()
+  })
+  // 进入页签时按需拉数据，避免看到"只有一个刷新按钮"的空页面
+  if (name === 'stats' && !stats.value) loadStats()
+  if (name === 'eval' && !m.value) loadMetrics()
+  if (name === 'ops' && !hot.value) loadHot()
+}
+
+/** 题型中英文映射：题库列表与试卷题目共用。缺失时返回原值，避免整表渲染报错。 */
+function typeText(t) {
+  return { single: '单选', judge: '判断', short: '简答', multi: '多选', essay: '简答' }[t] || t || '-'
+}
 
 // 备课
 const plan = ref({ subject: '操作系统', topic: '死锁', minutes: 45 })
