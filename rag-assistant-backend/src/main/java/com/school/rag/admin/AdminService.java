@@ -49,8 +49,8 @@ public class AdminService {
     }
 
     public void updateRole(Long userId, String role) {
-        if (!Set.of("student", "admin").contains(role)) {
-            throw new BusinessException("角色只能是 student 或 admin");
+        if (!Set.of("student", "teacher", "admin").contains(role)) {
+            throw new BusinessException("角色只能是 student、teacher 或 admin");
         }
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException("用户不存在"));

@@ -1,0 +1,472 @@
+<template>
+  <div class="teach">
+    <el-tabs v-model="tab">
+      <!-- 备课 -->
+      <el-tab-pane label="备课：教案/课件/大纲" name="prepare">
+        <el-alert type="info" :closable="false" show-icon
+          title="按课程资料与教学模板生成结构化草稿，可直接改后再用；生成内容不会照搬受版权保护的教材原文。" />
+
+        <el-card class="mt" shadow="never">
+          <template #header><b>教案生成</b></template>
+          <div class="row">
+            <el-select v-model="plan.subject" placeholder="学科" style="width: 180px">
+              <el-option v-for="s in subjects" :key="s" :label="s" :value="s" />
+            </el-select>
+            <el-input v-model="plan.topic" placeholder="课题，例如：死锁" style="width: 200px" />
+            <span class="hint">课时（分钟）</span>
+            <el-input-number v-model="plan.minutes" :min="20" :max="120" :step="5" />
+            <el-button type="primary" :loading="loadingPlan" @click="genPlan">生成教案</el-button>
+          </div>
+          <div v-if="planResult">
+            <div class="doc-title">{{ planResult.subject }} · {{ planResult.topic }}（{{ planResult.duration }} 分钟）</div>
+            <div class="sec"><b>教学目标</b><ul><li v-for="(g, i) in planResult.goals" :key="i">{{ g }}</li></ul></div>
+            <div class="sec"><b>重点</b><ul><li v-for="(g, i) in planResult.keyPoints" :key="i">{{ g }}</li></ul></div>
+            <div class="sec"><b>难点</b><ul><li v-for="(g, i) in planResult.difficultPoints" :key="i">{{ g }}</li></ul></div>
+            <div class="sec"><b>教学过程</b>
+              <div v-for="(p, i) in planResult.process" :key="i" class="stage">
+                <span class="stage-name">{{ p.stage }}</span>{{ p.detail }}
+              </div>
+            </div>
+            <div class="sec"><b>板书设计</b><ul><li v-for="(g, i) in planResult.board" :key="i">{{ g }}</li></ul></div>
+            <div class="sec"><b>分层作业</b><ul><li v-for="(g, i) in planResult.homework" :key="i">{{ g }}</li></ul></div>
+            <div class="note">{{ planResult.note }}</div>
+          </div>
+        </el-card>
+
+        <el-card class="mt" shadow="never">
+          <template #header><b>课件大纲</b></template>
+          <div class="row">
+            <el-input v-model="cw.topic" placeholder="课件主题，例如：死锁" style="width: 240px" />
+            <el-button type="primary" :loading="loadingCw" @click="genCourseware">生成课件</el-button>
+            <el-button v-if="courseware" @click="copyText(coursewareText)">复制全部</el-button>
+          </div>
+          <el-collapse v-if="courseware">
+            <el-collapse-item v-for="(s, i) in courseware.slides" :key="i" :title="`第 ${i + 1} 页：${s.title}`">
+              <ul class="list"><li v-for="(it, j) in s.items" :key="j">{{ it }}</li></ul>
+            </el-collapse-item>
+          </el-collapse>
+        </el-card>
+
+        <el-card class="mt" shadow="never">
+          <template #header><b>教学大纲</b></template>
+          <div class="row">
+            <el-input v-model="syl.course" placeholder="课程名称，例如：操作系统" style="width: 240px" />
+            <span class="hint">周数</span>
+            <el-input-number v-model="syl.weeks" :min="2" :max="20" />
+            <el-button type="primary" :loading="loadingSyl" @click="genSyllabus">生成大纲</el-button>
+          </div>
+          <template v-if="syllabus">
+            <div class="note">考核方式：{{ syllabus.assessment }}</div>
+            <el-table :data="syllabus.rows" border size="small" class="mt">
+              <el-table-column prop="week" label="周次" width="70" />
+              <el-table-column prop="topic" label="主题" width="160" />
+              <el-table-column prop="content" label="教学内容" />
+              <el-table-column prop="homework" label="作业" width="180" />
+            </el-table>
+          </template>
+        </el-card>
+      </el-tab-pane>
+
+      <!-- 组卷与批阅 -->
+      <el-tab-pane label="组卷与批阅" name="paper">
+        <el-card shadow="never">
+          <template #header><b>自动组卷</b></template>
+          <div class="row">
+            <el-input v-model="paperForm.title" placeholder="试卷名称" style="width: 220px" />
+            <el-select v-model="paperForm.subject" placeholder="学科" style="width: 170px">
+              <el-option v-for="s in subjects" :key="s" :label="s" :value="s" />
+            </el-select>
+            <el-select v-model="paperForm.difficulty" style="width: 130px">
+              <el-option label="混合难度" value="mixed" />
+              <el-option label="简单" value="easy" />
+              <el-option label="中等" value="medium" />
+              <el-option label="较难" value="hard" />
+            </el-select>
+            <span class="hint">单选</span><el-input-number v-model="paperForm.singleCount" :min="0" :max="20" />
+            <span class="hint">判断</span><el-input-number v-model="paperForm.judgeCount" :min="0" :max="20" />
+            <span class="hint">简答</span><el-input-number v-model="paperForm.shortCount" :min="0" :max="10" />
+            <el-button type="primary" :loading="creatingPaper" @click="createPaper">生成试卷</el-button>
+          </div>
+          <div v-if="createdPaper" class="note">
+            已生成《{{ createdPaper.title }}》，共 {{ createdPaper.questionCount }} 题，满分 {{ createdPaper.totalScore }} 分。
+          </div>
+        </el-card>
+
+        <el-card class="mt" shadow="never">
+          <template #header>
+            <b>我的试卷</b>
+            <el-button link type="primary" class="ml8" @click="loadPapers">刷新</el-button>
+          </template>
+          <el-table :data="papers" border size="small">
+            <el-table-column prop="id" label="ID" width="70" />
+            <el-table-column prop="title" label="试卷" />
+            <el-table-column prop="subject" label="学科" width="150" />
+            <el-table-column prop="totalScore" label="满分" width="80" />
+            <el-table-column label="操作" width="200">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openPaper(row)">看题目</el-button>
+                <el-button link type="primary" @click="openSubs(row)">看答卷</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+
+        <el-dialog v-model="paperDialog" :title="currentPaper.title" width="720px">
+          <div v-for="(q, i) in paperQuestions" :key="q.id" class="qitem">
+            <div><b>{{ i + 1 }}.</b> [{{ typeText(q.type) }}] {{ q.stem }}</div>
+            <div class="hint">参考答案：{{ q.answer }}</div>
+          </div>
+        </el-dialog>
+
+        <el-dialog v-model="subDialog" :title="`答卷 · ${currentPaper.title}`" width="760px">
+          <el-empty v-if="!subs.length" description="还没有学生提交" />
+          <el-table v-else :data="subs" border size="small">
+            <el-table-column prop="id" label="答卷" width="70" />
+            <el-table-column prop="userId" label="学生ID" width="90" />
+            <el-table-column prop="score" label="机评分" width="90" />
+            <el-table-column prop="needManual" label="待复核" width="90" />
+            <el-table-column label="操作" width="120">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="confirm(row)">确认分数</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-dialog>
+      </el-tab-pane>
+
+      <!-- 题库 -->
+      <el-tab-pane label="题库" name="bank">
+        <div class="row">
+          <el-select v-model="bankSubject" placeholder="按学科筛选" clearable style="width: 200px" @change="loadQuestions">
+            <el-option v-for="s in subjects" :key="s" :label="s" :value="s" />
+          </el-select>
+          <el-button @click="loadQuestions">刷新</el-button>
+          <span class="hint">共 {{ questions.length }} 题</span>
+        </div>
+        <el-table :data="questions" border size="small" max-height="360">
+          <el-table-column prop="id" label="ID" width="60" />
+          <el-table-column prop="stem" label="题干" min-width="260" show-overflow-tooltip />
+          <el-table-column label="题型" width="80">
+            <template #default="{ row }">{{ typeText(row.type) }}</template>
+          </el-table-column>
+          <el-table-column prop="knowledge" label="知识点" width="120" />
+          <el-table-column prop="difficulty" label="难度" width="90" />
+          <el-table-column prop="answer" label="答案" width="120" show-overflow-tooltip />
+        </el-table>
+
+        <el-card class="mt" shadow="never">
+          <template #header><b>新增题目</b></template>
+          <el-form label-width="90px">
+            <el-form-item label="学科">
+              <el-select v-model="newQ.subject" style="width: 200px">
+                <el-option v-for="s in subjects" :key="s" :label="s" :value="s" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="知识点"><el-input v-model="newQ.knowledge" style="width: 240px" /></el-form-item>
+            <el-form-item label="题型">
+              <el-select v-model="newQ.type" style="width: 160px">
+                <el-option label="单选" value="single" />
+                <el-option label="判断" value="judge" />
+                <el-option label="简答" value="short" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="难度">
+              <el-select v-model="newQ.difficulty" style="width: 160px">
+                <el-option label="简单" value="easy" />
+                <el-option label="中等" value="medium" />
+                <el-option label="较难" value="hard" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="题干"><el-input v-model="newQ.stem" type="textarea" :rows="2" /></el-form-item>
+            <el-form-item v-if="newQ.type === 'single'" label="选项">
+              <el-input v-model="newQ.options" type="textarea" :rows="3"
+                placeholder="用 || 分隔，例如：A. 互斥||B. 占有且等待||C. 不可剥夺||D. 优先级反转" />
+            </el-form-item>
+            <el-form-item label="答案"><el-input v-model="newQ.answer" style="width: 240px" placeholder="单选填字母，判断填 正确/错误" /></el-form-item>
+            <el-form-item label="解析"><el-input v-model="newQ.analysis" type="textarea" :rows="2" /></el-form-item>
+            <el-form-item label="关键词">
+              <el-input v-model="newQ.keywords" placeholder="简答题用，逗号分隔" style="width: 320px" />
+            </el-form-item>
+            <el-button type="primary" :loading="savingQ" @click="saveQuestion">保存题目</el-button>
+          </el-form>
+        </el-card>
+      </el-tab-pane>
+
+      <!-- 班级数据 -->
+      <el-tab-pane label="班级数据" name="stats">
+        <div class="row">
+          <el-button :loading="loadingStats" @click="loadStats">刷新班级数据</el-button>
+          <span v-if="stats" class="hint">{{ stats.note }}</span>
+        </div>
+        <div v-if="stats" class="stats">
+          <el-card shadow="never"><div class="num">{{ stats.studentCount }}</div><div class="lbl">学生数</div></el-card>
+          <el-card shadow="never"><div class="num">{{ stats.qaCount }}</div><div class="lbl">累计提问</div></el-card>
+          <el-card shadow="never"><div class="num">{{ stats.submissionCount }}</div><div class="lbl">练习提交</div></el-card>
+          <el-card shadow="never"><div class="num">{{ stats.questionCount }}</div><div class="lbl">作答题目</div></el-card>
+          <el-card shadow="never"><div class="num">{{ stats.accuracy }}%</div><div class="lbl">平均正确率</div></el-card>
+          <el-card shadow="never"><div class="num">{{ stats.manualPending }}</div><div class="lbl">待复核答卷</div></el-card>
+        </div>
+        <el-table v-if="stats && stats.weakPoints.length" :data="stats.weakPoints" border size="small" class="mt">
+          <el-table-column prop="knowledge" label="知识点" />
+          <el-table-column prop="total" label="涉及题量" width="110" />
+          <el-table-column prop="accuracy" label="班级正确率(%)" width="140" />
+        </el-table>
+      </el-tab-pane>
+    </el-tabs>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
+import { api } from '../api.js'
+
+const subjects = ['操作系统', '计算机网络', '数据结构与算法', '数据库基础', '计算机组成原理',
+  '软件工程', '程序设计语言基础', '机器学习入门']
+const tab = ref('prepare')
+
+// 备课
+const plan = ref({ subject: '操作系统', topic: '死锁', minutes: 45 })
+const planResult = ref(null)
+const loadingPlan = ref(false)
+const cw = ref({ topic: '死锁' })
+const courseware = ref(null)
+const coursewareText = ref('')
+const loadingCw = ref(false)
+const syl = ref({ course: '操作系统', weeks: 8 })
+const syllabus = ref(null)
+const loadingSyl = ref(false)
+
+// 组卷
+const paperForm = ref({ title: '单元测验', subject: '操作系统', difficulty: 'mixed', singleCount: 4, judgeCount: 2, shortCount: 1 })
+const creatingPaper = ref(false)
+const createdPaper = ref(null)
+const papers = ref([])
+const paperDialog = ref(false)
+const paperQuestions = ref([])
+const currentPaper = ref({})
+const subDialog = ref(false)
+const subs = ref([])
+
+// 题库
+const bankSubject = ref('操作系统')
+const questions = ref([])
+const newQ = ref({ subject: '操作系统', knowledge: '', type: 'single', difficulty: 'easy', stem: '', options: '', answer: '', analysis: '', keywords: '' })
+const savingQ = ref(false)
+
+// 班级数据
+const stats = ref(null)
+const loadingStats = ref(false)
+
+onMounted(() => {
+  loadQuestions()
+  loadPapers()
+})
+
+async function genPlan() {
+  loadingPlan.value = true
+  try {
+    planResult.value = await api.lessonPlan(plan.value)
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingPlan.value = false
+  }
+}
+
+async function genCourseware() {
+  loadingCw.value = true
+  try {
+    courseware.value = await api.courseware({ subject: plan.value.subject, topic: cw.value.topic })
+    coursewareText.value = courseware.value.slides
+      .map((s, i) => `第 ${i + 1} 页 ${s.title}\n` + s.items.map(it => '- ' + it).join('\n'))
+      .join('\n\n')
+    ElMessage.success('课件大纲已生成')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingCw.value = false
+  }
+}
+
+async function genSyllabus() {
+  loadingSyl.value = true
+  try {
+    syllabus.value = await api.syllabus(syl.value)
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingSyl.value = false
+  }
+}
+
+async function createPaper() {
+  creatingPaper.value = true
+  try {
+    createdPaper.value = await api.createPaper(paperForm.value)
+    ElMessage.success('试卷已生成')
+    loadPapers()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    creatingPaper.value = false
+  }
+}
+
+async function loadPapers() {
+  try {
+    papers.value = await api.listPapers()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function openPaper(row) {
+  currentPaper.value = row
+  const d = await api.paperDetail(row.id)
+  paperQuestions.value = d.questions
+  paperDialog.value = true
+}
+
+async function openSubs(row) {
+  currentPaper.value = row
+  subs.value = await api.paperSubmissions(row.id)
+  subDialog.value = true
+}
+
+async function confirm(row) {
+  try {
+    await api.confirmSubmission(row.id, {})
+    ElMessage.success('已确认分数')
+    subs.value = await api.paperSubmissions(currentPaper.value.id)
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function loadQuestions() {
+  try {
+    questions.value = await api.questions(bankSubject.value)
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function saveQuestion() {
+  if (!newQ.value.stem.trim()) {
+    ElMessage.warning('请填写题干')
+    return
+  }
+  savingQ.value = true
+  try {
+    await api.createQuestion(newQ.value)
+    ElMessage.success('题目已保存')
+    newQ.value = { ...newQ.value, stem: '', options: '', answer: '', analysis: '', keywords: '' }
+    loadQuestions()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    savingQ.value = false
+  }
+}
+
+async function loadStats() {
+  loadingStats.value = true
+  try {
+    stats.value = await api.classStats()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingStats.value = false
+  }
+}
+
+function typeText(t) {
+  return { single: '单选', judge: '判断', short: '简答' }[t] || t
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制到剪贴板')
+  } catch (e) {
+    ElMessage.warning('浏览器未授权剪贴板，请手动选择复制')
+  }
+}
+</script>
+
+<style scoped>
+.teach {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 16px 20px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.mt {
+  margin-top: 14px;
+}
+.ml8 {
+  margin-left: 8px;
+}
+.hint {
+  color: #909399;
+  font-size: 12px;
+}
+.list {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.8;
+}
+.doc-title {
+  font-weight: 600;
+  font-size: 16px;
+  margin: 6px 0 10px;
+}
+.sec {
+  margin-bottom: 10px;
+  line-height: 1.8;
+}
+.sec ul {
+  margin: 2px 0;
+  padding-left: 20px;
+}
+.stage {
+  font-size: 13px;
+  color: #606266;
+  margin-top: 4px;
+}
+.stage-name {
+  display: inline-block;
+  min-width: 130px;
+  color: #409eff;
+}
+.note {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 8px;
+}
+.qitem {
+  margin-bottom: 12px;
+  line-height: 1.7;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+}
+.stats .num {
+  font-size: 20px;
+  font-weight: 600;
+  color: #409eff;
+}
+.stats .lbl {
+  font-size: 12px;
+  color: #909399;
+}
+</style>

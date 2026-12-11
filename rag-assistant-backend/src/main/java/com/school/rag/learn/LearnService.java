@@ -1,0 +1,498 @@
+package com.school.rag.learn;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.school.rag.common.BusinessException;
+import com.school.rag.model.Chunk;
+import com.school.rag.model.Doc;
+import com.school.rag.model.Question;
+import com.school.rag.model.Submission;
+import com.school.rag.rag.EmbeddingClient;
+import com.school.rag.rag.VectorStore;
+import com.school.rag.rag.impl.MockKnowledgeBase;
+import com.school.rag.repository.DocRepository;
+import com.school.rag.repository.QaRecordRepository;
+import com.school.rag.repository.QuestionRepository;
+import com.school.rag.repository.SubmissionRepository;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 学生学习中心：知识点分步拆解、适配练习推荐、自动批改、错题本、学习体检报告。
+ * 全部基于本地课程资料与题库计算，不调用远程模型。
+ */
+@Service
+public class LearnService {
+
+    private final EmbeddingClient embeddingClient;
+    private final VectorStore vectorStore;
+    private final MockKnowledgeBase knowledgeBase;
+    private final QuestionRepository questionRepository;
+    private final SubmissionRepository submissionRepository;
+    private final QaRecordRepository qaRecordRepository;
+    private final DocRepository docRepository;
+    private final Grader grader;
+    private final ObjectMapper objectMapper;
+
+    public LearnService(EmbeddingClient embeddingClient,
+                        VectorStore vectorStore,
+                        MockKnowledgeBase knowledgeBase,
+                        QuestionRepository questionRepository,
+                        SubmissionRepository submissionRepository,
+                        QaRecordRepository qaRecordRepository,
+                        DocRepository docRepository,
+                        Grader grader,
+                        ObjectMapper objectMapper) {
+        this.embeddingClient = embeddingClient;
+        this.vectorStore = vectorStore;
+        this.knowledgeBase = knowledgeBase;
+        this.questionRepository = questionRepository;
+        this.submissionRepository = submissionRepository;
+        this.qaRecordRepository = qaRecordRepository;
+        this.docRepository = docRepository;
+        this.grader = grader;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 知识点分步骤拆解：定义 → 要点 → 易错 → 练习。 */
+    public Map<String, Object> explain(String question) {
+        if (question == null || question.isBlank()) {
+            throw new BusinessException("请输入要拆解的知识点或问题");
+        }
+        List<Chunk> contexts = vectorStore.search(embeddingClient.embed(question), question, 3);
+        Optional<String> base = knowledgeBase.answer(question);
+
+        String body = null;
+        if (!contexts.isEmpty()) {
+            body = contexts.get(0).getContent();
+        } else if (base.isPresent()) {
+            body = base.get();
+        }
+
+        List<Map<String, Object>> steps = new ArrayList<>();
+        if (body != null) {
+            String clean = body.replaceAll("\\s+", " ").trim();
+            String segment = relevantSegment(question, clean);
+            String def = firstSentence(question, segment);
+            steps.add(step("① 先看定义", Collections.singletonList(def)));
+
+            List<String> points = splitPoints(question, def, segment);
+            steps.add(step("② 拆成要点", points));
+
+            steps.add(step("③ 想清易错点", easyToMiss(segment)));
+
+            List<Question> practice = recommend(question, null, 2);
+            List<String> items = new ArrayList<>();
+            for (Question q : practice) {
+                items.add("[" + typeText(q.getType()) + "] " + q.getStem());
+            }
+            if (items.isEmpty()) {
+                items.add("题库暂未覆盖该知识点，可在教师端补充题目。");
+            }
+            steps.add(step("④ 动手练一练", items));
+        } else {
+            steps.add(step("① 当前资料未覆盖", Collections.singletonList(
+                    "课程资料与内置知识库中都没有直接对应的内容，建议换一个更具体的知识点名称，或上传相关课程资料后再试。")));
+        }
+
+        List<Map<String, Object>> sources = new ArrayList<>();
+        for (Chunk c : contexts) {
+            Map<String, Object> s = new LinkedHashMap<>();
+            s.put("title", docRepository.findById(c.getDocId()).map(Doc::getTitle).orElse("课程资料"));
+            s.put("chunkIndex", c.getChunkIndex());
+            s.put("content", shorten(c.getContent(), 120));
+            sources.add(s);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("question", question);
+        result.put("steps", steps);
+        result.put("sources", sources);
+        result.put("matched", body != null);
+        return result;
+    }
+
+    /** 按知识点或学科推荐练习。 */
+    public List<Question> recommend(String knowledge, String subject, int count) {
+        List<Question> pool;
+        if (knowledge != null && !knowledge.isBlank()) {
+            pool = questionRepository.findByKnowledge(knowledge);
+            if (pool.isEmpty() && subject != null && !subject.isBlank()) {
+                pool = questionRepository.findBySubject(subject);
+            }
+            if (pool.isEmpty()) {
+                // 知识点名称与题库标签不完全一致时，用二元词片做一次模糊匹配
+                List<Question> fuzzy = new ArrayList<>();
+                for (Question q : questionRepository.findAll()) {
+                    String bag = (q.getStem() == null ? "" : q.getStem())
+                            + (q.getKnowledge() == null ? "" : q.getKnowledge());
+                    if (sharedBigrams(bag, knowledge.replaceAll("[\\s?？。，,；;:：]", "")) >= 1) {
+                        fuzzy.add(q);
+                    }
+                }
+                pool = fuzzy;
+            }
+        } else if (subject != null && !subject.isBlank()) {
+            pool = questionRepository.findBySubject(subject);
+        } else {
+            pool = questionRepository.findAll();
+        }
+        List<Question> copy = new ArrayList<>(pool);
+        Collections.shuffle(copy);
+        int n = Math.max(1, Math.min(count <= 0 ? 5 : count, copy.size()));
+        return copy.subList(0, Math.min(n, copy.size()));
+    }
+
+    /** 提交作答并自动批改，保存成绩与逐题明细。 */
+    public Map<String, Object> submit(Long userId, Long paperId, List<Long> questionIds, Map<String, String> answers) {
+        List<Question> questions = questionRepository.findByIds(questionIds);
+        if (questions.isEmpty()) {
+            throw new BusinessException("题目为空，无法批改");
+        }
+        int n = questions.size();
+        int base = 100 / n;
+        int total = 0;
+        int needManual = 0;
+        List<Map<String, Object>> detail = new ArrayList<>();
+        Map<String, String> safeAnswers = answers == null ? Collections.emptyMap() : answers;
+
+        for (int i = 0; i < n; i++) {
+            Question q = questions.get(i);
+            int maxScore = (i == n - 1) ? 100 - base * (n - 1) : base;
+            Map<String, Object> item = grader.grade(q, safeAnswers.get(String.valueOf(q.getId())), maxScore);
+            total += (Integer) item.get("score");
+            if (Boolean.TRUE.equals(item.get("needManual"))) {
+                needManual++;
+            }
+            detail.add(item);
+        }
+
+        Submission s = new Submission();
+        s.setPaperId(paperId);
+        s.setUserId(userId);
+        s.setAnswers(writeJson(safeAnswers));
+        s.setScore(total);
+        s.setDetail(writeJson(detail));
+        s.setNeedManual(needManual);
+        Long id = submissionRepository.save(s);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("submissionId", id);
+        result.put("score", total);
+        result.put("needManual", needManual);
+        result.put("detail", detail);
+        result.put("tip", needManual > 0 ? "简答题为关键词机器初评，建议教师复核后确认最终分数。" : "全部为客观题，已自动完成批改。");
+        return result;
+    }
+
+    /** 错题本：汇总历次作答中的错题，并按知识点归类。 */
+    public Map<String, Object> wrongBook(Long userId) {
+        List<Submission> submissions = submissionRepository.findByUserId(userId);
+        List<Map<String, Object>> items = new ArrayList<>();
+        Map<String, Integer> byKnowledge = new LinkedHashMap<>();
+
+        for (Submission s : submissions) {
+            for (Map<String, Object> item : parseDetail(s.getDetail())) {
+                if (!Boolean.TRUE.equals(item.get("correct"))) {
+                    item.put("submissionId", s.getId());
+                    item.put("createdAt", s.getCreatedAt() == null ? "" : s.getCreatedAt().toString());
+                    items.add(item);
+                    String k = String.valueOf(item.get("knowledge"));
+                    byKnowledge.merge(k, 1, Integer::sum);
+                }
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("count", items.size());
+        result.put("items", items);
+        result.put("byKnowledge", byKnowledge);
+        return result;
+    }
+
+    /** 学习体检报告：提问量、练习量、正确率、学科分布、薄弱知识点与建议。 */
+    public Map<String, Object> report(Long userId) {
+        int qaCount = qaRecordRepository.findByUserId(userId).size();
+        List<Submission> submissions = submissionRepository.findByUserId(userId);
+
+        int totalQuestions = 0;
+        int totalCorrect = 0;
+        int totalScore = 0;
+        Map<String, int[]> subjectStat = new LinkedHashMap<>();
+        Map<String, int[]> knowledgeStat = new LinkedHashMap<>();
+
+        for (Submission s : submissions) {
+            totalScore += s.getScore() == null ? 0 : s.getScore();
+            for (Map<String, Object> item : parseDetail(s.getDetail())) {
+                totalQuestions++;
+                boolean correct = Boolean.TRUE.equals(item.get("correct"));
+                if (correct) {
+                    totalCorrect++;
+                }
+                String subject = String.valueOf(item.getOrDefault("subject", "未分类"));
+                String knowledge = String.valueOf(item.getOrDefault("knowledge", "未分类"));
+                subjectStat.computeIfAbsent(subject, k -> new int[2]);
+                subjectStat.get(subject)[0]++;
+                if (correct) {
+                    subjectStat.get(subject)[1]++;
+                }
+                knowledgeStat.computeIfAbsent(knowledge, k -> new int[2]);
+                knowledgeStat.get(knowledge)[0]++;
+                if (correct) {
+                    knowledgeStat.get(knowledge)[1]++;
+                }
+            }
+        }
+
+        double accuracy = totalQuestions == 0 ? 0 : (double) totalCorrect / totalQuestions;
+        double avgScore = submissions.isEmpty() ? 0 : (double) totalScore / submissions.size();
+
+        List<Map<String, Object>> subjects = new ArrayList<>();
+        for (Map.Entry<String, int[]> e : subjectStat.entrySet()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("subject", e.getKey());
+            m.put("total", e.getValue()[0]);
+            m.put("correct", e.getValue()[1]);
+            m.put("accuracy", round(e.getValue()[1] * 100.0 / e.getValue()[0]));
+            subjects.add(m);
+        }
+
+        List<Map<String, Object>> weak = new ArrayList<>();
+        for (Map.Entry<String, int[]> e : knowledgeStat.entrySet()) {
+            int total = e.getValue()[0];
+            int correct = e.getValue()[1];
+            double acc = total == 0 ? 0 : (double) correct / total;
+            if (acc < 0.8) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("knowledge", e.getKey());
+                m.put("total", total);
+                m.put("accuracy", round(acc * 100));
+                weak.add(m);
+            }
+        }
+        weak.sort((a, b) -> Double.compare((Double) a.get("accuracy"), (Double) b.get("accuracy")));
+
+        List<String> suggestions = new ArrayList<>();
+        if (qaCount == 0 && submissions.isEmpty()) {
+            suggestions.add("还没有学习记录：先到「智能问答」提出 1—2 个问题，再做一组练习，报告才会有数据。");
+        }
+        if (accuracy < 0.6 && totalQuestions > 0) {
+            suggestions.add("整体正确率偏低（" + round(accuracy * 100) + "%），建议回到知识点拆解，按“定义—要点—易错点”顺序重看一遍。");
+        }
+        if (!weak.isEmpty()) {
+            suggestions.add("薄弱知识点集中在「" + weak.get(0).get("knowledge") + "」，建议针对性练习 5 题并整理错题原因。");
+        }
+        if (totalQuestions >= 10 && accuracy >= 0.8) {
+            suggestions.add("正确率已达 " + round(accuracy * 100) + "%，可以尝试提高难度或换学科交叉练习。");
+        }
+        if (qaCount > 0 && submissions.isEmpty()) {
+            suggestions.add("提问了 " + qaCount + " 次但还没做过练习，建议用「练习与作业」检验掌握程度。");
+        }
+        if (suggestions.isEmpty()) {
+            suggestions.add("保持当前节奏：每天 1 组练习 + 遇到疑问即时提问。");
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("qaCount", qaCount);
+        result.put("submissionCount", submissions.size());
+        result.put("questionCount", totalQuestions);
+        result.put("correctCount", totalCorrect);
+        result.put("accuracy", round(accuracy * 100));
+        result.put("avgScore", round(avgScore));
+        result.put("subjects", subjects);
+        result.put("weakPoints", weak);
+        result.put("suggestions", suggestions);
+        return result;
+    }
+
+    public List<Submission> mySubmissions(Long userId) {
+        return submissionRepository.findByUserId(userId);
+    }
+
+    // ---------- 内部工具 ----------
+
+    private Map<String, Object> step(String title, List<String> items) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("title", title);
+        m.put("items", items);
+        return m;
+    }
+
+    private String relevantSegment(String question, String text) {
+        String q = question == null ? "" : question.replaceAll("[\\s?？。，,；;:：]", "");
+        if (q.length() < 2) {
+            return text;
+        }
+        // 按“一、二、三、”小节切分，选与提问词片重合度最高的一段，避免跨小节串内容
+        String[] sections = text.split("(?=[一二三四五六七八九十]{1,3}、)");
+        String best = null;
+        int bestScore = 0;
+        for (String s : sections) {
+            int score = sharedBigrams(s, q);
+            if (score > bestScore) {
+                bestScore = score;
+                best = s;
+            }
+        }
+        return (best != null && bestScore >= 1) ? best.trim() : text;
+    }
+
+private String firstSentence(String question, String text) {
+        String q = question == null ? "" : question.replaceAll("[\\s?？。，,；;:：]", "");
+        String head = q.length() >= 2 ? q.substring(0, 2) : q;
+
+        String best = null;
+        String longest = null;
+        for (String raw : text.split("(?<=[。；])")) {
+            String s = raw.trim();
+            if (s.length() < 8) {
+                continue;
+            }
+            boolean endsSentence = s.endsWith("。") || s.endsWith("；");
+            if (longest == null || (endsSentence && s.length() > longest.length())) {
+                longest = s;
+            }
+            if (!head.isEmpty() && s.contains(head) && s.length() >= 10) {
+                if (best == null || (endsSentence && !best.endsWith("。") && !best.endsWith("；"))
+                        || (endsSentence == (best.endsWith("。") || best.endsWith("；")) && s.length() > best.length())) {
+                    best = s;
+                }
+            }
+        }
+        if (best != null) {
+            return shorten(best, 160);
+        }
+        if (longest != null) {
+            return shorten(longest, 160);
+        }
+        int idx = text.indexOf('。');
+        String s = idx > 0 ? text.substring(0, idx + 1) : text;
+        return shorten(s, 160);
+    }
+
+    private List<String> splitPoints(String question, String definition, String text) {
+        String q = question == null ? "" : question.replaceAll("[\\s?？。，,；;:：]", "");
+
+        List<String> all = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String raw : text.split("[。；;]")) {
+            String p = raw.trim().replaceAll("^[、，。；：\"'（）\\s]+", "");
+            if (p.length() < 6) {
+                continue;
+            }
+            String s = shorten(p, 80);
+            if (seen.add(s)) {
+                all.add(s);
+            }
+            if (all.size() >= 10) {
+                break;
+            }
+        }
+
+        // 用二元词片重合度挑出与提问真正相关的要点
+        List<String> related = new ArrayList<>();
+        if (q.length() >= 2) {
+            int need = q.length() <= 3 ? 1 : 2;
+            for (String p : all) {
+                if (sharedBigrams(p, q) >= need) {
+                    related.add(p);
+                }
+                if (related.size() >= 5) {
+                    break;
+                }
+            }
+        }
+        List<String> points = related.isEmpty() ? new ArrayList<>(all.subList(0, Math.min(4, all.size()))) : related;
+
+        // 与定义句重复的要点去掉（仅当还有其它要点时）
+        String definitionPrefix = definition.length() >= 10 ? definition.substring(0, 10) : definition;
+        if (points.size() > 1) {
+            List<String> filtered = new ArrayList<>();
+            for (String p : points) {
+                if (!p.startsWith(definitionPrefix)) {
+                    filtered.add(p);
+                }
+            }
+            if (!filtered.isEmpty()) {
+                points = filtered;
+            }
+        }
+        if (points.isEmpty()) {
+            points.add(shorten(text, 100));
+        }
+        return points;
+    }
+
+    private int sharedBigrams(String text, String query) {
+        Set<String> grams = new LinkedHashSet<>();
+        for (int i = 0; i + 2 <= query.length(); i++) {
+            grams.add(query.substring(i, i + 2));
+        }
+        int hit = 0;
+        for (String g : grams) {
+            if (text.contains(g)) {
+                hit++;
+            }
+        }
+        return hit;
+    }
+
+    private List<String> easyToMiss(String text) {
+        List<String> tips = new ArrayList<>();
+        if (text.contains("必须") || text.contains("只有")) {
+            tips.add("注意“必须/只有”这类限定词，选择题常在此设置干扰项。");
+        }
+        if (text.contains("区别") || text.contains("不同")) {
+            tips.add("对比类知识点要能分别说出两者的定义、适用场景与开销差异。");
+        }
+        if (text.contains("算法") || text.contains("复杂度")) {
+            tips.add("涉及复杂度时，要区分平均、最坏与空间复杂度，不要混用。");
+        }
+        if (tips.isEmpty()) {
+            tips.add("先用自己的话复述一遍定义，再举一个反例，能同时检验理解与边界。");
+        }
+        tips.add("考试中先判断考点属于“概念/流程/对比”哪一类，再决定答题结构。");
+        return tips;
+    }
+
+    private String typeText(String type) {
+        return "single".equals(type) ? "单选" : "judge".equals(type) ? "判断" : "简答";
+    }
+
+    private String shorten(String text, int max) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        return t.length() > max ? t.substring(0, max) + "…" : t;
+    }
+
+    private double round(double v) {
+        return Math.round(v * 10) / 10.0;
+    }
+
+    private String writeJson(Object o) {
+        try {
+            return objectMapper.writeValueAsString(o);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private List<Map<String, Object>> parseDetail(String json) {
+        if (json == null || json.isBlank()) {
+            return new ArrayList<>();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() { });
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+}

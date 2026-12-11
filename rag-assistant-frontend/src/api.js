@@ -43,5 +43,56 @@ export const api = {
   adminDocs: (status) => request(status ? `/api/admin/docs?status=${status}` : '/api/admin/docs'),
   reviewDoc: (id, status) => request(`/api/admin/docs/${id}/review`, { method: 'PUT', body: JSON.stringify({ status }) }),
   adminStats: () => request('/api/admin/stats'),
-  adminQa: (limit = 10) => request(`/api/admin/qa?limit=${limit}`)
+  adminQa: (limit = 10) => request(`/api/admin/qa?limit=${limit}`),
+
+  // 学生学习中心
+  explain: (question) => request(`/api/learn/explain?question=${encodeURIComponent(question)}`),
+  recommend: (params) => {
+    const q = new URLSearchParams()
+    if (params.knowledge) q.set('knowledge', params.knowledge)
+    if (params.subject) q.set('subject', params.subject)
+    q.set('count', params.count || 5)
+    return request(`/api/learn/recommend?${q.toString()}`)
+  },
+  submitPaper: (data) => request('/api/learn/submit', { method: 'POST', body: JSON.stringify(data) }),
+  wrongBook: () => request('/api/learn/wrong-book'),
+  learnReport: () => request('/api/learn/report'),
+  mySubmissions: () => request('/api/learn/submissions'),
+
+  // 教师工作台
+  lessonPlan: (data) => request('/api/teach/lesson-plan', { method: 'POST', body: JSON.stringify(data) }),
+  syllabus: (data) => request('/api/teach/syllabus', { method: 'POST', body: JSON.stringify(data) }),
+  courseware: (data) => request('/api/teach/courseware', { method: 'POST', body: JSON.stringify(data) }),
+  questions: (subject) => request(subject ? `/api/teach/questions?subject=${encodeURIComponent(subject)}` : '/api/teach/questions'),
+  createQuestion: (data) => request('/api/teach/questions', { method: 'POST', body: JSON.stringify(data) }),
+  createPaper: (data) => request('/api/teach/papers', { method: 'POST', body: JSON.stringify(data) }),
+  listPapers: () => request('/api/teach/papers'),
+  paperDetail: (id) => request(`/api/teach/papers/${id}`),
+  paperSubmissions: (id) => request(`/api/teach/papers/${id}/submissions`),
+  confirmSubmission: (id, scores) => request(`/api/teach/submissions/${id}/confirm`, { method: 'POST', body: JSON.stringify({ scores }) }),
+  classStats: () => request('/api/teach/class-stats'),
+
+  // 校园服务
+  campusCategories: () => request('/api/campus/categories'),
+  campusFaq: (q, category) => {
+    const p = new URLSearchParams()
+    if (q) p.set('q', q)
+    if (category) p.set('category', category)
+    return request(`/api/campus/faq?${p.toString()}`)
+  },
+  createTicket: (data) => request('/api/campus/tickets', { method: 'POST', body: JSON.stringify(data) }),
+  myTickets: () => request('/api/campus/tickets'),
+  allTickets: () => request('/api/campus/tickets/all'),
+  updateTicket: (id, data) => request(`/api/campus/tickets/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+
+  // 科研与写作
+  researchSearch: (q, kind) => {
+    const p = new URLSearchParams()
+    if (q) p.set('q', q)
+    if (kind) p.set('kind', kind)
+    return request(`/api/research/search?${p.toString()}`)
+  },
+  citation: (data) => request('/api/research/citation', { method: 'POST', body: JSON.stringify(data) }),
+  formatCheck: (text) => request('/api/research/check', { method: 'POST', body: JSON.stringify({ text }) }),
+  polish: (text) => request('/api/research/polish', { method: 'POST', body: JSON.stringify({ text }) })
 }

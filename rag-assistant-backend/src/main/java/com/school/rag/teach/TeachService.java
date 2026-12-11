@@ -1,0 +1,479 @@
+package com.school.rag.teach;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.school.rag.common.BusinessException;
+import com.school.rag.model.Chunk;
+import com.school.rag.model.Doc;
+import com.school.rag.model.Paper;
+import com.school.rag.model.Question;
+import com.school.rag.model.Submission;
+import com.school.rag.model.User;
+import com.school.rag.rag.EmbeddingClient;
+import com.school.rag.rag.VectorStore;
+import com.school.rag.repository.ChunkRepository;
+import com.school.rag.repository.DocRepository;
+import com.school.rag.repository.PaperRepository;
+import com.school.rag.repository.QaRecordRepository;
+import com.school.rag.repository.QuestionRepository;
+import com.school.rag.repository.SubmissionRepository;
+import com.school.rag.repository.UserRepository;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 教师工作台：教案/课件/大纲生成、题库管理、自动组卷、批阅与班级数据分析。
+ * 生成结果为基于课程资料的结构化模板，离线可用；不调用远程模型。
+ */
+@Service
+public class TeachService {
+
+    private final QuestionRepository questionRepository;
+    private final PaperRepository paperRepository;
+    private final SubmissionRepository submissionRepository;
+    private final QaRecordRepository qaRecordRepository;
+    private final UserRepository userRepository;
+    private final DocRepository docRepository;
+    private final ChunkRepository chunkRepository;
+    private final EmbeddingClient embeddingClient;
+    private final VectorStore vectorStore;
+    private final ObjectMapper objectMapper;
+
+    public TeachService(QuestionRepository questionRepository,
+                        PaperRepository paperRepository,
+                        SubmissionRepository submissionRepository,
+                        QaRecordRepository qaRecordRepository,
+                        UserRepository userRepository,
+                        DocRepository docRepository,
+                        ChunkRepository chunkRepository,
+                        EmbeddingClient embeddingClient,
+                        VectorStore vectorStore,
+                        ObjectMapper objectMapper) {
+        this.questionRepository = questionRepository;
+        this.paperRepository = paperRepository;
+        this.submissionRepository = submissionRepository;
+        this.qaRecordRepository = qaRecordRepository;
+        this.userRepository = userRepository;
+        this.docRepository = docRepository;
+        this.chunkRepository = chunkRepository;
+        this.embeddingClient = embeddingClient;
+        this.vectorStore = vectorStore;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 生成教案：教学目标、重难点、教学过程、板书与作业。 */
+    public Map<String, Object> lessonPlan(String subject, String topic, int minutes) {
+        if (topic == null || topic.isBlank()) {
+            throw new BusinessException("请填写课题");
+        }
+        int duration = minutes <= 0 ? 45 : minutes;
+        List<String> material = relatedPoints(subject, topic);
+
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("subject", subject);
+        plan.put("topic", topic);
+        plan.put("duration", duration);
+
+        List<String> goals = new ArrayList<>();
+        goals.add("能用自己的话说明「" + topic + "」的基本概念与作用");
+        goals.add("能区分「" + topic + "」与相近知识点的差异，并说明适用场景");
+        goals.add("能在题目情境中正确应用「" + topic + "」解决问题");
+        plan.put("goals", goals);
+
+        plan.put("keyPoints", material.isEmpty() ? List.of(topic + " 的核心定义与基本特征") : material.subList(0, Math.min(3, material.size())));
+        plan.put("difficultPoints", List.of(
+                "「" + topic + "」易混概念的辨析",
+                "把定义迁移到具体题目情境中"));
+
+        List<Map<String, Object>> process = new ArrayList<>();
+        process.add(stage("导入（5 分钟）", "用 1 个生活或工程实例引出问题，让学生先说直觉答案，暴露前概念。"));
+        process.add(stage("概念讲解（" + Math.round(duration * 0.3) + " 分钟）",
+                material.isEmpty()
+                        ? "板书「" + topic + "」定义，逐条讲解特征，强调限定条件。"
+                        : "结合资料要点讲解：" + String.join("；", material.subList(0, Math.min(3, material.size())))));
+        process.add(stage("例题精讲（" + Math.round(duration * 0.25) + " 分钟）", "选 1 道典型题，先让学生独立做 2 分钟，再对比讲解思路与常见错误。"));
+        process.add(stage("分层练习（" + Math.round(duration * 0.2) + " 分钟）", "基础组做概念判断题，提高组做情境应用题；教师巡视记录典型错误。"));
+        process.add(stage("小结与作业（5 分钟）", "请学生用一句话总结，教师补充易错点，布置分层作业。"));
+        plan.put("process", process);
+
+        plan.put("board", List.of(topic, "1. 定义与特征", "2. 与相近概念的区别", "3. 典型应用与易错点"));
+        plan.put("homework", List.of(
+                "基础：整理本节课概念图，标注 3 个易错点",
+                "提高：完成 2 道情境应用题并写出解题依据"));
+        plan.put("note", "本教案由课程资料与教学模板自动生成，可直接编辑后使用。");
+        return plan;
+    }
+
+    /** 生成课程教学大纲：按周次展开。 */
+    public Map<String, Object> syllabus(String course, int weeks) {
+        if (course == null || course.isBlank()) {
+            throw new BusinessException("请填写课程名称");
+        }
+        int n = weeks <= 0 ? 16 : weeks;
+        List<String> headings = courseHeadings(course);
+        if (headings.isEmpty()) {
+            headings = List.of("课程导论", "核心概念", "基本原理", "典型方法", "综合应用", "复习与考核");
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i = 1; i <= n; i++) {
+            String topic = headings.get((i - 1) % headings.size());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("week", i);
+            row.put("topic", topic);
+            row.put("content", i % 4 == 0 ? topic + " 综合练习与阶段测验" : topic + " 概念、原理与例题");
+            row.put("homework", i % 2 == 0 ? "配套习题 " + (i / 2 + 2) + " 题" : "课堂笔记整理 + 概念图");
+            rows.add(row);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("course", course);
+        result.put("weeks", n);
+        result.put("assessment", "平时 30%（作业与课堂表现）+ 阶段测验 20% + 期末 50%");
+        result.put("rows", rows);
+        return result;
+    }
+
+    /** 生成课件大纲（每页标题 + 要点）。 */
+    public Map<String, Object> courseware(String subject, String topic) {
+        if (topic == null || topic.isBlank()) {
+            throw new BusinessException("请填写课件主题");
+        }
+        List<String> points = relatedPoints(subject, topic);
+        List<Map<String, Object>> slides = new ArrayList<>();
+        slides.add(slide(topic, List.of("课程：" + (subject == null ? "" : subject), "主讲：教师", "课时：1 学时")));
+        slides.add(slide("学习目标", List.of("理解核心概念", "掌握关键区别", "能完成典型题目")));
+        slides.add(slide("概念引入", List.of("从一个真实问题出发", "先猜后讲，暴露前概念")));
+        slides.add(slide("核心内容", points.isEmpty() ? List.of("定义与特征", "原理与流程") : points));
+        slides.add(slide("例题演示", List.of("例题 1：概念辨析", "例题 2：情境应用", "讲解易错选项")));
+        slides.add(slide("课堂练习", List.of("基础题 2 道", "提高题 1 道", "当堂订正")));
+        slides.add(slide("小结", List.of("回扣学习目标", "强调 3 个易错点", "布置分层作业")));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("subject", subject);
+        result.put("topic", topic);
+        result.put("slides", slides);
+        result.put("note", "课件大纲由课程资料自动组织，可导出后套用模板美化。");
+        return result;
+    }
+
+    /** 自动组卷：按学科、难度与题型数量抽题，总分 100。 */
+    public Map<String, Object> createPaper(String title, String subject, String difficulty,
+                                           int singleCount, int judgeCount, int shortCount, String createdBy) {
+        List<Question> all = subject == null || subject.isBlank()
+                ? questionRepository.findAll()
+                : questionRepository.findBySubject(subject);
+        List<Question> pool = all;
+        if (difficulty != null && !difficulty.isBlank() && !"mixed".equals(difficulty)) {
+            List<Question> matched = all.stream()
+                    .filter(q -> difficulty.equals(q.getDifficulty()))
+                    .collect(Collectors.toList());
+            // 指定难度的题不够时，用同学科的其它题目补齐，避免组卷过短
+            List<Question> rest = new ArrayList<>(all);
+            rest.removeAll(matched);
+            matched.addAll(rest);
+            pool = matched;
+        }
+        if (pool.isEmpty()) {
+            throw new BusinessException("题库中没有符合条件的题目，请先在题库中补充");
+        }
+        List<Question> picked = new ArrayList<>();
+        picked.addAll(pick(pool, "single", singleCount));
+        picked.addAll(pick(pool, "judge", judgeCount));
+        picked.addAll(pick(pool, "short", shortCount));
+        if (picked.isEmpty()) {
+            throw new BusinessException("组卷数量为 0，请至少选择一种题型");
+        }
+        if (picked.size() < singleCount + judgeCount + shortCount) {
+            // 题量不足时按实际可得题目组卷
+        }
+
+        Paper paper = new Paper();
+        paper.setTitle(title == null || title.isBlank() ? "自动组卷-" + System.currentTimeMillis() : title);
+        paper.setSubject(subject);
+        paper.setTotalScore(100);
+        paper.setQuestionIds(picked.stream().map(q -> String.valueOf(q.getId())).collect(Collectors.joining(",")));
+        paper.setCreatedBy(createdBy);
+        Long id = paperRepository.save(paper);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("paperId", id);
+        result.put("title", paper.getTitle());
+        result.put("totalScore", 100);
+        result.put("questionCount", picked.size());
+        result.put("questions", picked);
+        return result;
+    }
+
+    public List<Paper> listPapers() {
+        return paperRepository.findAll();
+    }
+
+    public Map<String, Object> paperDetail(Long id) {
+        Paper paper = paperRepository.findById(id).orElseThrow(() -> new BusinessException("试卷不存在"));
+        List<Long> ids = new ArrayList<>();
+        for (String s : paper.getQuestionIds().split(",")) {
+            if (!s.isBlank()) {
+                ids.add(Long.valueOf(s.trim()));
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("paper", paper);
+        result.put("questions", questionRepository.findByIds(ids));
+        return result;
+    }
+
+    public List<Question> listQuestions(String subject) {
+        return subject == null || subject.isBlank() ? questionRepository.findAll() : questionRepository.findBySubject(subject);
+    }
+
+    public Question addQuestion(Question q) {
+        if (q.getStem() == null || q.getStem().isBlank() || q.getAnswer() == null || q.getAnswer().isBlank()) {
+            throw new BusinessException("题干与答案不能为空");
+        }
+        if (q.getType() == null || q.getType().isBlank()) {
+            q.setType("single");
+        }
+        if (q.getDifficulty() == null || q.getDifficulty().isBlank()) {
+            q.setDifficulty("easy");
+        }
+        Long id = questionRepository.save(q);
+        q.setId(id);
+        return q;
+    }
+
+    public List<Map<String, Object>> paperSubmissions(Long paperId) {
+        List<Submission> list = submissionRepository.findByPaperId(paperId);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Submission s : list) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", s.getId());
+            m.put("userId", s.getUserId());
+            m.put("username", userRepository.findById(s.getUserId()).map(User::getUsername).orElse("-"));
+            m.put("score", s.getScore());
+            m.put("needManual", s.getNeedManual());
+            m.put("createdAt", s.getCreatedAt() == null ? "" : s.getCreatedAt().toString());
+            result.add(m);
+        }
+        return result;
+    }
+
+    /** 教师确认/調整分数：可传 {questionId: score} 覆盖机器评分。 */
+    public Map<String, Object> confirmGrade(Long submissionId, Map<String, Integer> overrides) {
+        Submission s = submissionRepository.findById(submissionId)
+                .orElseThrow(() -> new BusinessException("作答记录不存在"));
+        List<Map<String, Object>> detail = parseDetail(s.getDetail());
+        int total = 0;
+        for (Map<String, Object> item : detail) {
+            String qid = String.valueOf(item.get("questionId"));
+            int score = item.get("score") == null ? 0 : ((Number) item.get("score")).intValue();
+            int max = item.get("maxScore") == null ? 0 : ((Number) item.get("maxScore")).intValue();
+            if (overrides != null && overrides.containsKey(qid)) {
+                score = Math.max(0, Math.min(max, overrides.get(qid)));
+                item.put("score", score);
+                item.put("teacherAdjusted", true);
+            }
+            total += score;
+        }
+        submissionRepository.updateScore(submissionId, total, writeJson(detail), 0);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("submissionId", submissionId);
+        result.put("score", total);
+        result.put("detail", detail);
+        return result;
+    }
+
+    /** 班级/平台学习数据：提问量、练习量、正确率、薄弱知识点。 */
+    public Map<String, Object> classStats() {
+        List<User> users = userRepository.findAll();
+        long studentCount = users.stream().filter(u -> "student".equals(u.getRole())).count();
+        int qaCount = qaRecordRepository.count();
+        List<Submission> submissions = submissionRepository.findAll();
+
+        int totalQuestions = 0;
+        int totalCorrect = 0;
+        int manualPending = 0;
+        Map<String, int[]> subjectStat = new LinkedHashMap<>();
+        Map<String, int[]> knowledgeStat = new LinkedHashMap<>();
+
+        for (Submission s : submissions) {
+            if (s.getNeedManual() != null && s.getNeedManual() > 0) {
+                manualPending++;
+            }
+            for (Map<String, Object> item : parseDetail(s.getDetail())) {
+                totalQuestions++;
+                boolean correct = Boolean.TRUE.equals(item.get("correct"));
+                if (correct) {
+                    totalCorrect++;
+                }
+                String subject = String.valueOf(item.getOrDefault("subject", "未分类"));
+                String knowledge = String.valueOf(item.getOrDefault("knowledge", "未分类"));
+                subjectStat.computeIfAbsent(subject, k -> new int[2]);
+                subjectStat.get(subject)[0]++;
+                if (correct) {
+                    subjectStat.get(subject)[1]++;
+                }
+                knowledgeStat.computeIfAbsent(knowledge, k -> new int[2]);
+                knowledgeStat.get(knowledge)[0]++;
+                if (correct) {
+                    knowledgeStat.get(knowledge)[1]++;
+                }
+            }
+        }
+
+        List<Map<String, Object>> weak = new ArrayList<>();
+        for (Map.Entry<String, int[]> e : knowledgeStat.entrySet()) {
+            double acc = e.getValue()[0] == 0 ? 0 : (double) e.getValue()[1] / e.getValue()[0];
+            if (acc < 0.8) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("knowledge", e.getKey());
+                m.put("total", e.getValue()[0]);
+                m.put("accuracy", Math.round(acc * 1000) / 10.0);
+                weak.add(m);
+            }
+        }
+        weak.sort((a, b) -> Double.compare((Double) a.get("accuracy"), (Double) b.get("accuracy")));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("studentCount", studentCount);
+        result.put("qaCount", qaCount);
+        result.put("submissionCount", submissions.size());
+        result.put("questionCount", totalQuestions);
+        result.put("accuracy", totalQuestions == 0 ? 0 : Math.round(totalCorrect * 1000.0 / totalQuestions) / 10.0);
+        result.put("avgScore", submissions.isEmpty() ? 0 : Math.round(submissionRepository.averageScore() * 10) / 10.0);
+        result.put("manualPending", manualPending);
+        result.put("weakPoints", weak.size() > 5 ? weak.subList(0, 5) : weak);
+        result.put("note", "统计来自平台内提问与练习数据，不含摄像头或人脸行为识别，符合个人信息保护要求。");
+        return result;
+    }
+
+    // ---------- 内部工具 ----------
+
+    private List<Question> pick(List<Question> pool, String type, int count) {
+        if (count <= 0) {
+            return new ArrayList<>();
+        }
+        List<Question> candidates = pool.stream().filter(q -> type.equals(q.getType())).collect(Collectors.toList());
+        Collections.shuffle(candidates);
+        return candidates.subList(0, Math.min(count, candidates.size()));
+    }
+
+    private List<String> relatedPoints(String subject, String topic) {
+        String key = topic == null ? "" : topic.replaceAll("[\\s?？。，,；;:：]", "");
+        List<String> points = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+
+        // 先在同学科的课程资料里逐句筛出与课题相关的句子
+        if (key.length() >= 2 && subject != null && !subject.isBlank()) {
+            for (Doc doc : docRepository.findAll()) {
+                if (doc.getTitle() == null || !doc.getTitle().contains(subject)) {
+                    continue;
+                }
+                for (Chunk c : chunkRepository.findByDocId(doc.getId())) {
+                    for (String raw : c.getContent().split("[。；\\n]")) {
+                        String p = raw.trim().replaceAll("^[、，。；：\\s]+", "");
+                        if (p.length() >= 10 && sharesBigram(p, key) && seen.add(p)) {
+                            points.add(p.length() > 80 ? p.substring(0, 80) + "…" : p);
+                        }
+                        if (points.size() >= 5) {
+                            break;
+                        }
+                    }
+                    if (points.size() >= 5) {
+                        break;
+                    }
+                }
+                if (points.size() >= 5) {
+                    break;
+                }
+            }
+        }
+
+        // 资料里没有直接命中时，退回向量检索的候选句子
+        if (points.isEmpty()) {
+            String query = (subject == null ? "" : subject) + " " + topic;
+            List<Chunk> chunks = vectorStore.search(embeddingClient.embed(query), query, 2);
+            for (Chunk c : chunks) {
+                for (String raw : c.getContent().split("[。；\\n]")) {
+                    String p = raw.trim().replaceAll("^[、，。；：\\s]+", "");
+                    if (p.length() >= 8 && seen.add(p)) {
+                        points.add(p.length() > 80 ? p.substring(0, 80) + "…" : p);
+                    }
+                    if (points.size() >= 5) {
+                        break;
+                    }
+                }
+                if (points.size() >= 5) {
+                    break;
+                }
+            }
+        }
+        return points;
+    }
+
+    /** 判断句子与关键词是否共享至少一个二元词片。 */
+    private boolean sharesBigram(String text, String key) {
+        for (int i = 0; i + 2 <= key.length(); i++) {
+            if (text.contains(key.substring(i, i + 2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<String> courseHeadings(String course) {
+        List<String> headings = new ArrayList<>();
+        for (Doc doc : docRepository.findAll()) {
+            if (doc.getTitle() != null && doc.getTitle().contains(course)) {
+                for (Chunk c : chunkRepository.findByDocId(doc.getId())) {
+                    for (String line : c.getContent().split("\n")) {
+                        String t = line.trim();
+                        if (t.matches("^[一二三四五六七八九十]+、.*")) {
+                            headings.add(t.replaceAll("^[一二三四五六七八九十]+、", ""));
+                        }
+                    }
+                }
+            }
+        }
+        return headings;
+    }
+
+    private Map<String, Object> stage(String name, String content) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("stage", name);
+        m.put("content", content);
+        return m;
+    }
+
+    private Map<String, Object> slide(String title, List<String> bullets) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("title", title);
+        m.put("bullets", bullets);
+        return m;
+    }
+
+    private String writeJson(Object o) {
+        try {
+            return objectMapper.writeValueAsString(o);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private List<Map<String, Object>> parseDetail(String json) {
+        if (json == null || json.isBlank()) {
+            return new ArrayList<>();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<Map<String, Object>>>() { });
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+}
