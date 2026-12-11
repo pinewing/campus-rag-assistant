@@ -567,6 +567,199 @@ public class TeachService {
         return info;
     }
 
+    /** 答疑核心指标：提问数、重复提问数、转人工数、差评数，以及准确率、转人工率、满意度。 */
+    public Map<String, Object> metrics(int days) {
+        int d = days <= 0 ? 7 : Math.min(days, 365);
+        LocalDateTime to = LocalDate.now().plusDays(1).atStartOfDay();
+        LocalDateTime from = to.minusDays(d);
+        Map<String, Object> raw = qaRecordRepository.metrics(from, to);
+        int total = ((Number) raw.get("total")).intValue();
+        int distinct = ((Number) raw.get("distinct")).intValue();
+        int handoff = ((Number) raw.get("handoff")).intValue();
+        int bad = ((Number) raw.get("bad")).intValue();
+        int good = ((Number) raw.get("good")).intValue();
+        Map<String, Object> rev = qaRecordRepository.reviewStats(from, to);
+        int sampled = ((Number) rev.get("total")).intValue();
+        int accurate = ((Number) rev.get("accurate")).intValue();
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("from", from.toLocalDate().toString());
+        m.put("to", LocalDate.now().toString());
+        m.put("days", d);
+        m.put("total", total);
+        m.put("repeat", Math.max(0, total - distinct));
+        m.put("handoff", handoff);
+        m.put("bad", bad);
+        m.put("good", good);
+        m.put("handoffRate", total == 0 ? 0.0 : round1(handoff * 100.0 / total));
+        m.put("satisfaction", good + bad == 0 ? null : round1(good * 100.0 / (good + bad)));
+        m.put("sampled", sampled);
+        m.put("accurate", accurate);
+        m.put("accuracy", sampled == 0 ? null : round1(accurate * 100.0 / sampled));
+        m.put("baseline", baseline());
+        return m;
+    }
+
+    /** 三个指标的基线阈值（百分比），周报里按它判断达标。 */
+    public Map<String, Object> baseline() {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("accuracy", 85);
+        b.put("handoffRate", 10);
+        b.put("satisfaction", 80);
+        return b;
+    }
+
+    /** 待抽检对话：默认 10 条，优先差评与转人工。 */
+    public List<Map<String, Object>> reviewSamples(int days, int limit) {
+        int d = days <= 0 ? 30 : Math.min(days, 365);
+        LocalDateTime to = LocalDate.now().plusDays(1).atStartOfDay();
+        LocalDateTime from = to.minusDays(d);
+        List<Map<String, Object>> list = qaRecordRepository.sampleCandidates(from, to, limit <= 0 ? 10 : limit);
+        for (Map<String, Object> row : list) {
+            row.put("locator", firstLocator(row.get("sources")));
+            row.remove("sources");
+            row.put("answer", shorten(String.valueOf(row.get("answer")), 160));
+        }
+        return list;
+    }
+
+    /** 提交人工抽检结果：verdict = accurate / inaccurate。 */
+    public Map<String, Object> submitReview(Long qaId, String verdict, String note, String reviewer) {
+        if (qaId == null) {
+            throw new BusinessException("缺少对话 id");
+        }
+        String v = "inaccurate".equalsIgnoreCase(verdict) ? "inaccurate" : "accurate";
+        qaRecordRepository.saveReview(qaId, reviewer, v, note);
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("qaId", qaId);
+        res.put("verdict", v);
+        res.put("message", "已记录抽检结果");
+        return res;
+    }
+
+    /** 生成 1 页周报（Markdown），可直接粘进飞书文档或 Word。 */
+    public Map<String, Object> weeklyReport(int days) {
+        int d = days <= 0 ? 7 : Math.min(days, 30);
+        Map<String, Object> m = metrics(d);
+        Map<String, Object> hot = hotQuestions(d);
+        List<Map<String, Object>> items = castList(hot.get("items"));
+
+        List<Map<String, Object>> misses = new ArrayList<>();
+        List<Map<String, Object>> top = new ArrayList<>();
+        for (int i = 0; i < items.size() && i < 10; i++) {
+            Map<String, Object> it = items.get(i);
+            if (Boolean.TRUE.equals(it.get("hit"))) {
+                if (top.size() < 5) {
+                    top.add(it);
+                }
+            } else {
+                misses.add(it);
+            }
+        }
+
+        Integer acc = m.get("accuracy") == null ? null : ((Number) m.get("accuracy")).intValue();
+        Number handoffRate = (Number) m.get("handoffRate");
+        Integer sat = m.get("satisfaction") == null ? null : ((Number) m.get("satisfaction")).intValue();
+        Map<String, Object> base = baseline();
+        int baselineAcc = ((Number) base.get("accuracy")).intValue();
+        int baselineHandoff = ((Number) base.get("handoffRate")).intValue();
+        int baselineSat = ((Number) base.get("satisfaction")).intValue();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("# 答疑周报（").append(m.get("from")).append(" 至 ").append(m.get("to")).append("）\n\n");
+        sb.append("## 一、核心数据\n\n");
+        sb.append("| 指标 | 本周 | 基线 | 结论 |\n| --- | --- | --- | --- |\n");
+        sb.append("| 提问数 | ").append(m.get("total")).append(" 次 | — | — |\n");
+        sb.append("| 重复提问数 | ").append(m.get("repeat")).append(" 次 | — | 同一问法被重复提问 |\n");
+        sb.append("| 转人工数 | ").append(m.get("handoff")).append(" 次（转人工率 ")
+                .append(handoffRate).append("%） | ≤ ").append(baselineHandoff).append("% | ")
+                .append(handoffRate.doubleValue() <= baselineHandoff ? "达标" : "偏高").append(" |\n");
+        sb.append("| 差评数 | ").append(m.get("bad")).append(" 条（满意度 ")
+                .append(sat == null ? "暂无评价" : sat + "%").append("） | ≥ ").append(baselineSat).append("% | ")
+                .append(sat == null ? "数据不足" : (sat >= baselineSat ? "达标" : "低于基线")).append(" |\n");
+        sb.append("| 答疑准确率 | ").append(acc == null ? "本周未抽检" : acc + "%（抽检 " + m.get("sampled") + " 条）")
+                .append(" | ≥ ").append(baselineAcc).append("% | ")
+                .append(acc == null ? "待抽检" : (acc >= baselineAcc ? "达标" : "低于基线")).append(" |\n\n");
+
+        sb.append("## 二、高频问题 Top 5\n\n");
+        if (top.isEmpty()) {
+            sb.append("本周暂无命中课程的提问记录。\n\n");
+        } else {
+            sb.append("| 问题 | 次数 | 出处 |\n| --- | --- | --- |\n");
+            for (Map<String, Object> it : top) {
+                sb.append("| ").append(it.get("question")).append(" | ").append(it.get("count"))
+                        .append(" | ").append(it.get("locator")).append(" |\n");
+            }
+            sb.append("\n");
+        }
+
+        sb.append("## 三、需要补资料的问题\n\n");
+        if (misses.isEmpty()) {
+            sb.append("本周没有未命中的提问。\n\n");
+        } else {
+            sb.append("| 问题 | 次数 |\n| --- | --- |\n");
+            for (Map<String, Object> it : misses) {
+                sb.append("| ").append(it.get("question")).append(" | ").append(it.get("count")).append(" |\n");
+            }
+            sb.append("\n");
+        }
+
+        sb.append("## 四、下周优化点\n\n");
+        List<String> todo = new ArrayList<>();
+        if (acc == null) {
+            todo.add("补做本周人工抽检：从「数据与评价」页抽 10 条对话，逐条标记准确/不准确，形成准确率基线。");
+        } else if (acc < baselineAcc) {
+            todo.add("答疑准确率 " + acc + "% 低于基线 " + baselineAcc + "%，优先复核抽检中的不准确样本，修正对应资料表述或切片。");
+        }
+        if (!misses.isEmpty()) {
+            StringBuilder qs = new StringBuilder();
+            for (int i = 0; i < misses.size() && i < 3; i++) {
+                if (i > 0) {
+                    qs.append("、");
+                }
+                qs.append(misses.get(i).get("question"));
+            }
+            todo.add("补充问答对：" + qs + "（按「问 / 答 / 出处」三段写入知识库）。");
+        }
+        if (m.get("bad") != null && ((Number) m.get("bad")).intValue() > 0) {
+            todo.add("复核 " + m.get("bad") + " 条差评回答，检查答案是否答偏、出处是否对得上。");
+        }
+        if (handoffRate.doubleValue() > baselineHandoff) {
+            todo.add("转人工率 " + handoffRate + "% 超过基线 " + baselineHandoff + "%，把转人工的问题整理成问答对补进知识库。");
+        }
+        if (todo.isEmpty()) {
+            todo.add("本周数据平稳，维持现有资料与答疑口径，继续抽检 10 条跟踪质量。");
+        }
+        for (int i = 0; i < todo.size(); i++) {
+            sb.append(i + 1).append(". ").append(todo.get(i)).append("\n");
+        }
+        sb.append("\n---\n数据来源：系统提问日志（近 ").append(d).append(" 天）+ 人工抽检记录；准确率仅统计已抽检样本。\n");
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("metrics", m);
+        result.put("top", top);
+        result.put("misses", misses);
+        result.put("markdown", sb.toString());
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> castList(Object o) {
+        return o instanceof List ? (List<Map<String, Object>>) o : new ArrayList<>();
+    }
+
+    private double round1(double v) {
+        return Math.round(v * 10) / 10.0;
+    }
+
+    private String shorten(String s, int limit) {
+        if (s == null) {
+            return "";
+        }
+        String flat = s.replaceAll("\\s+", " ").trim();
+        return flat.length() <= limit ? flat : flat.substring(0, limit) + "…";
+    }
+
     private String firstLocator(Object sourcesJson) {
         if (sourcesJson == null) {
             return "";

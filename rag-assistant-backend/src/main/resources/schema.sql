@@ -35,6 +35,20 @@ CREATE TABLE IF NOT EXISTS t_qa_record (
     question   TEXT NOT NULL,
     answer     TEXT NOT NULL,
     sources    TEXT,
+    rating     INT DEFAULT 0,
+    feedback   VARCHAR(500),
+    handoff    INT DEFAULT 0,
+    handoff_reason VARCHAR(200),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 人工抽检：每周抽查对话，记录准确/不准确
+CREATE TABLE IF NOT EXISTS t_review_sample (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    qa_id      BIGINT NOT NULL,
+    reviewer   VARCHAR(64),
+    verdict    VARCHAR(16) NOT NULL,
+    note       VARCHAR(300),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

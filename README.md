@@ -161,6 +161,13 @@ npm run dev
 | GET | `/api/teach/hot-questions?days=1` | 高频问题看板：问题、次数、是否命中资料、出处 |
 | GET | `/api/teach/question-log?days=7` | 导出提问日志 CSV（时间、账号、问题、命中、出处） |
 | GET | `/api/teach/entry-info?port=5173` | 答疑入口地址（本机 + 局域网），供生成二维码 |
+| GET | `/api/teach/metrics?days=7` | 提问数、重复提问数、转人工数、差评数、准确率、满意度 |
+| GET | `/api/teach/review-samples?days=30&limit=10` | 待抽检对话（优先差评与转人工） |
+| POST | `/api/teach/review` | 提交抽检结论，body：`{qaId, verdict: accurate\|inaccurate, note}` |
+| GET | `/api/teach/weekly-report?days=7` | 生成 1 页周报（Markdown） |
+| GET | `/api/teach/weekly-report.md?days=7` | 下载周报 Markdown 文件 |
+| POST | `/api/chat/feedback` | 学生对回答评价，body：`{qaId, rating: 1\|-1, comment}` |
+| POST | `/api/chat/handoff` | 学生转人工，body：`{qaId, reason}` |
 
 ### 校园服务接口
 
@@ -271,3 +278,14 @@ RAG 三层均已抽象为接口，替换 `rag/impl/` 下的 Mock 实现即可：
 | 每周 | 一键导出提问日志 CSV（时间 / 账号 / 问题 / 是否命中 / 出处） | 看提问人数与未命中比例，补资料、调计划 |
 
 完整的课前预习引导语、课中看板用法、每周复盘指标与一周试运行排期，见 `docs/教学流程/教学流程嵌入方案.md`（含验收记录表模板）。
+
+## 十一、数据与评价
+
+学生端每条回答下都有「👍 有用 / 👎 没用 / 转人工」，教师端「数据与评价」页把它们变成可执行的周报：
+
+- **四个基础数据**：提问数、重复提问数（提问数 − 不同问法数）、转人工数、差评数；另算转人工率与满意度；
+- **每周人工抽检 10 条**：系统优先抽差评与转人工的对话，教师判“准确/不准确”并写原因，准确率只按已抽检样本计算；
+- **三个基线**：答疑准确率 ≥ 85%、转人工率 ≤ 10%、学生满意度 ≥ 80%；
+- **1 页周报**：核心数据（带基线对比）+ 高频问题 Top 5 + 待补资料清单 + 下周优化点，一键下载 Markdown。
+
+数据库已从内存库改为文件库（`rag-assistant-backend/data/ragdb`），提问、评价、抽检记录跨重启保留，才能按周统计。完整口径与一次真实的“周报 → 补知识库 → 复测”闭环，见 `docs/数据与评价/数据与评价方案.md` 与 `docs/数据与评价/答疑周报-2026-12-11.md`。

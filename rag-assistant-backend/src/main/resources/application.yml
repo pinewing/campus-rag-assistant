@@ -7,7 +7,8 @@ spring:
   application:
     name: rag-assistant-backend
   datasource:
-    url: jdbc:h2:mem:ragdb;DB_CLOSE_DELAY=-1;MODE=MySQL;INIT=RUNSCRIPT FROM 'classpath:schema.sql'
+    # 文件库：提问日志、评价与抽检记录跨重启保留，才能按周统计与出周报
+    url: jdbc:h2:file:./data/ragdb;MODE=MySQL;AUTO_SERVER=TRUE;INIT=RUNSCRIPT FROM 'classpath:schema.sql'
     driver-class-name: org.h2.Driver
     username: sa
     password:

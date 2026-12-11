@@ -145,6 +145,57 @@ public class TeachController {
         return ApiResponse.ok(teachService.entryInfo(port));
     }
 
+    /** 数据看板：提问数、重复提问数、转人工数、差评数、准确率、满意度。 */
+    @GetMapping("/metrics")
+    public ApiResponse<Map<String, Object>> metrics(@RequestParam(required = false) Integer days,
+                                                    @RequestHeader(value = "X-Token", required = false) String token) {
+        currentUser.requireRole(token, "teacher", "admin");
+        return ApiResponse.ok(teachService.metrics(days == null ? 7 : days));
+    }
+
+    /** 本周待抽检对话（默认 10 条，优先差评与转人工）。 */
+    @GetMapping("/review-samples")
+    public ApiResponse<List<Map<String, Object>>> reviewSamples(@RequestParam(required = false) Integer days,
+                                                                @RequestParam(required = false) Integer limit,
+                                                                @RequestHeader(value = "X-Token", required = false) String token) {
+        currentUser.requireRole(token, "teacher", "admin");
+        return ApiResponse.ok(teachService.reviewSamples(days == null ? 30 : days, limit == null ? 10 : limit));
+    }
+
+    /** 提交抽检结果：body {qaId, verdict: accurate|inaccurate, note} */
+    @PostMapping("/review")
+    public ApiResponse<Map<String, Object>> review(@RequestBody Map<String, Object> body,
+                                                   @RequestHeader(value = "X-Token", required = false) String token) {
+        User user = currentUser.requireRole(token, "teacher", "admin");
+        Long qaId = body.get("qaId") == null ? null : Long.parseLong(String.valueOf(body.get("qaId")));
+        String note = body.get("note") == null ? null : String.valueOf(body.get("note"));
+        return ApiResponse.ok(teachService.submitReview(qaId, str(body, "verdict"), note, user.getUsername()));
+    }
+
+    /** 生成 1 页周报（Markdown）。 */
+    @GetMapping("/weekly-report")
+    public ApiResponse<Map<String, Object>> weeklyReport(@RequestParam(required = false) Integer days,
+                                                         @RequestHeader(value = "X-Token", required = false) String token) {
+        currentUser.requireRole(token, "teacher", "admin");
+        return ApiResponse.ok(teachService.weeklyReport(days == null ? 7 : days));
+    }
+
+    /** 下载周报 Markdown 文件。 */
+    @GetMapping("/weekly-report.md")
+    public ResponseEntity<byte[]> weeklyReportMd(@RequestParam(required = false) Integer days,
+                                                 @RequestHeader(value = "X-Token", required = false) String token) {
+        currentUser.requireRole(token, "teacher", "admin");
+        Map<String, Object> report = teachService.weeklyReport(days == null ? 7 : days);
+        String md = "\ufeff" + report.get("markdown");
+        String name = "答疑周报-" + java.time.LocalDate.now() + ".md";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_TYPE, "text/markdown; charset=UTF-8")
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"weekly-report.md\"; filename*=UTF-8''"
+                                + java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8))
+                .body(md.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     private String str(Map<String, Object> body, String key) {
         Object v = body.get(key);
         return v == null ? null : String.valueOf(v);

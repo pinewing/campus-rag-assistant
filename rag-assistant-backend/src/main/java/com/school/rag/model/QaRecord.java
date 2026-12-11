@@ -10,6 +10,10 @@ public class QaRecord {
     private String question;
     private String answer;
     private String sources;
+    private Integer rating;
+    private String feedback;
+    private Integer handoff;
+    private String handoffReason;
     private LocalDateTime createdAt;
 
     public Long getId() {
@@ -50,6 +54,38 @@ public class QaRecord {
 
     public void setSources(String sources) {
         this.sources = sources;
+    }
+
+    public Integer getRating() {
+        return rating;
+    }
+
+    public void setRating(Integer rating) {
+        this.rating = rating;
+    }
+
+    public String getFeedback() {
+        return feedback;
+    }
+
+    public void setFeedback(String feedback) {
+        this.feedback = feedback;
+    }
+
+    public Integer getHandoff() {
+        return handoff;
+    }
+
+    public void setHandoff(Integer handoff) {
+        this.handoff = handoff;
+    }
+
+    public String getHandoffReason() {
+        return handoffReason;
+    }
+
+    public void setHandoffReason(String handoffReason) {
+        this.handoffReason = handoffReason;
     }
 
     public LocalDateTime getCreatedAt() {

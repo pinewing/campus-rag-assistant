@@ -36,6 +36,8 @@ export const api = {
   listChunks: (id) => request(`/api/docs/${id}/chunks`),
   ask: (question, useRemoteLlm) => request('/api/chat/ask', { method: 'POST', body: JSON.stringify({ question, useRemoteLlm: !!useRemoteLlm }) }),
   history: () => request('/api/chat/history'),
+  feedback: (qaId, rating, comment) => request('/api/chat/feedback', { method: 'POST', body: JSON.stringify({ qaId, rating, comment }) }),
+  handoff: (qaId, reason) => request('/api/chat/handoff', { method: 'POST', body: JSON.stringify({ qaId, reason }) }),
 
   // 后台管理
   adminUsers: () => request('/api/admin/users'),
@@ -73,6 +75,18 @@ export const api = {
   classStats: () => request('/api/teach/class-stats'),
   hotQuestions: (days = 1) => request(`/api/teach/hot-questions?days=${days}`),
   entryInfo: (port = 5173) => request(`/api/teach/entry-info?port=${port}`),
+  metrics: (days = 7) => request(`/api/teach/metrics?days=${days}`),
+  reviewSamples: (days = 30, limit = 10) => request(`/api/teach/review-samples?days=${days}&limit=${limit}`),
+  submitReview: (data) => request('/api/teach/review', { method: 'POST', body: JSON.stringify(data) }),
+  weeklyReport: (days = 7) => request(`/api/teach/weekly-report?days=${days}`),
+  downloadWeeklyReport: async (days = 7) => {
+    const token = getToken()
+    const resp = await fetch(`/api/teach/weekly-report.md?days=${days}`, {
+      headers: token ? { 'X-Token': token } : {}
+    })
+    if (!resp.ok) throw new Error('周报生成失败，请确认已用教师账号登录')
+    return resp.blob()
+  },
   exportQuestionLog: async (days = 7) => {
     const token = getToken()
     const resp = await fetch(`/api/teach/question-log?days=${days}`, {

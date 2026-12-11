@@ -28,3 +28,8 @@ dev.err
 # 系统文件
 .DS_Store
 Thumbs.db
+
+# 本地数据库（提问日志、评价、抽检记录，不入仓库）
+data/
+*.mv.db
+*.trace.db

@@ -63,8 +63,16 @@
             <div v-if="m.sources && m.sources.length" class="sources">
               <div class="source-title">参考来源：</div>
               <div v-for="s in m.sources" :key="s.chunkId" class="source-item">
-                《{{ s.title }}》片段 #{{ s.chunkIndex + 1 }}
+                {{ s.locator || ('《' + s.title + '》片段 #' + (s.chunkIndex + 1)) }}
               </div>
+            </div>
+            <div v-if="m.role === 'assistant' && m.qaId" class="msg-actions">
+              <span class="hint">这条回答：</span>
+              <el-button size="small" text :type="m.rating === 1 ? 'primary' : ''" @click="rate(m, 1)">👍 有用</el-button>
+              <el-button size="small" text :type="m.rating === -1 ? 'danger' : ''" @click="rate(m, -1)">👎 没用</el-button>
+              <el-button size="small" text :disabled="m.handoff" @click="handoff(m)">
+                {{ m.handoff ? '已转人工' : '转人工' }}
+              </el-button>
             </div>
           </div>
           <div class="chat-input">
@@ -282,7 +290,7 @@ async function send() {
   scrollToBottom()
   try {
     const res = await api.ask(q, false)
-    messages.value.push({ role: 'assistant', text: res.answer, sources: res.sources })
+    messages.value.push({ role: 'assistant', text: res.answer, sources: res.sources, qaId: res.qaId, rating: 0, handoff: false })
   } catch (e) {
     ElMessage.error(e.message)
   } finally {
@@ -296,6 +304,30 @@ function scrollToBottom() {
     const el = chatBox.value
     if (el) el.scrollTop = el.scrollHeight
   })
+}
+
+/** 对回答打分：1 有用 / -1 没用，用于统计满意度与差评数。 */
+async function rate(m, rating) {
+  if (!m.qaId || m.rating === rating) return
+  try {
+    await api.feedback(m.qaId, rating)
+    m.rating = rating
+    ElMessage.success(rating === 1 ? '已记为有用' : '已记为没用，老师会复核')
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+/** 转人工：标记后老师可在数据看板看到。 */
+async function handoff(m) {
+  if (!m.qaId || m.handoff) return
+  try {
+    await api.handoff(m.qaId, '学生对回答不满意，请求老师解答')
+    m.handoff = true
+    ElMessage.success('已转给任课老师')
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
 }
 
 async function onUpload(opt) {
@@ -453,6 +485,16 @@ function tagType(s) {
 }
 .source-item {
   margin-top: 2px;
+}
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.msg-actions .hint {
+  font-size: 12px;
+  color: #909399;
 }
 .chat-input {
   display: flex;

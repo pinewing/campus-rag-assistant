@@ -285,13 +285,72 @@
           </div>
         </el-card>
       </el-tab-pane>
+
+      <!-- 数据与评价 -->
+      <el-tab-pane label="数据与评价" name="eval">
+        <div class="row">
+          <el-select v-model="evalDays" style="width: 130px" @change="loadMetrics">
+            <el-option label="近 7 天" :value="7" />
+            <el-option label="近 30 天" :value="30" />
+          </el-select>
+          <el-button :loading="loadingMetrics" @click="loadMetrics">刷新数据</el-button>
+          <span class="hint">基线：答疑准确率 ≥ 85%、转人工率 ≤ 10%、学生满意度 ≥ 80%</span>
+        </div>
+
+        <div v-if="m" class="stats">
+          <el-card shadow="never"><div class="num">{{ m.total }}</div><div class="lbl">提问数</div></el-card>
+          <el-card shadow="never"><div class="num">{{ m.repeat }}</div><div class="lbl">重复提问数</div></el-card>
+          <el-card shadow="never"><div class="num">{{ m.handoff }}</div><div class="lbl">转人工数（{{ m.handoffRate }}%）</div></el-card>
+          <el-card shadow="never"><div class="num">{{ m.bad }}</div><div class="lbl">差评数</div></el-card>
+          <el-card shadow="never">
+            <div class="num">{{ m.accuracy === null ? '—' : m.accuracy + '%' }}</div>
+            <div class="lbl">答疑准确率（抽检 {{ m.sampled }} 条）</div>
+          </el-card>
+          <el-card shadow="never">
+            <div class="num">{{ m.satisfaction === null ? '—' : m.satisfaction + '%' }}</div>
+            <div class="lbl">学生满意度（好评 {{ m.good }} / 差评 {{ m.bad }}）</div>
+          </el-card>
+        </div>
+
+        <el-card class="mt" shadow="never">
+          <template #header>
+            <b>每周人工抽检 10 条对话</b>
+            <span class="hint ml8">优先抽差评与转人工，已抽过的不再重复出现</span>
+          </template>
+          <div class="row">
+            <el-button :loading="loadingSamples" @click="loadSamples">抽 10 条待检对话</el-button>
+            <span class="hint">判定标准：答案与课程资料一致、出处能对上 → 准确；答偏、无出处、事实错误 → 不准确。</span>
+          </div>
+          <el-table v-if="samples.length" :data="samples" border size="small">
+            <el-table-column prop="question" label="学生问题" width="220" />
+            <el-table-column prop="answer" label="回答摘要" />
+            <el-table-column prop="locator" label="出处" width="230" />
+            <el-table-column label="判定" width="170">
+              <template #default="{ row }">
+                <el-button size="small" type="success" plain @click="mark(row, 'accurate')">准确</el-button>
+                <el-button size="small" type="danger" plain @click="mark(row, 'inaccurate')">不准确</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+
+        <el-card class="mt" shadow="never">
+          <template #header><b>1 页周报</b></template>
+          <div class="row">
+            <el-button type="primary" :loading="loadingReport" @click="genReport">生成周报</el-button>
+            <el-button :disabled="!report" @click="downloadReport">下载 Markdown</el-button>
+            <span class="hint">内容：核心数据 + 高频问题 + 待补资料 + 下周优化点，可直接粘进周报文档。</span>
+          </div>
+          <pre v-if="report" class="report">{{ report.markdown }}</pre>
+        </el-card>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted, computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import QRCode from 'qrcode'
 import { api } from '../api.js'
 
@@ -340,6 +399,15 @@ const hotDays = ref(1)
 const exportDays = ref(7)
 const exporting = ref(false)
 
+// 数据与评价
+const evalDays = ref(7)
+const m = ref(null)
+const loadingMetrics = ref(false)
+const samples = ref([])
+const loadingSamples = ref(false)
+const report = ref(null)
+const loadingReport = ref(false)
+
 const currentEntryUrl = computed(() =>
   entry.value.useLan ? (entry.value.lanUrl || 'http://localhost:5173/') : (entry.value.localUrl || 'http://localhost:5173/'))
 const entryText = computed(() =>
@@ -350,6 +418,7 @@ onMounted(() => {
   loadPapers()
   loadEntry()
   loadHot()
+  loadMetrics()
 })
 
 async function genPlan() {
@@ -535,6 +604,81 @@ function fmt(t) {
   if (!t) return ''
   return String(t).replace('T', ' ').slice(0, 16)
 }
+
+// ---- 数据与评价 ----
+async function loadMetrics() {
+  loadingMetrics.value = true
+  try {
+    m.value = await api.metrics(evalDays.value)
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingMetrics.value = false
+  }
+}
+
+async function loadSamples() {
+  loadingSamples.value = true
+  try {
+    samples.value = await api.reviewSamples(30, 10)
+    if (!samples.value.length) ElMessage.info('近 30 天的对话都已抽检过，暂无待检样本')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingSamples.value = false
+  }
+}
+
+async function mark(row, verdict) {
+  let note = ''
+  if (verdict === 'inaccurate') {
+    try {
+      const r = await ElMessageBox.prompt('请写一句问题原因（可留空）', '标记为不准确', {
+        confirmButtonText: '提交',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：答非所问 / 出处对不上 / 事实错误'
+      })
+      note = r.value || ''
+    } catch (e) {
+      return
+    }
+  }
+  try {
+    await api.submitReview({ qaId: row.qaId, verdict, note })
+    samples.value = samples.value.filter(s => s.qaId !== row.qaId)
+    loadMetrics()
+    ElMessage.success('已记录抽检结果')
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function genReport() {
+  loadingReport.value = true
+  try {
+    report.value = await api.weeklyReport(evalDays.value)
+    ElMessage.success('周报已生成')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingReport.value = false
+  }
+}
+
+async function downloadReport() {
+  try {
+    const blob = await api.downloadWeeklyReport(evalDays.value)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `答疑周报-${new Date().toISOString().slice(0, 10)}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('周报已下载')
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
 </script>
 
 <style scoped>
@@ -634,5 +778,18 @@ function fmt(t) {
   font-size: 15px;
   color: #303133;
   margin-bottom: 4px;
+}
+.report {
+  background: #f7f8fa;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #303133;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 520px;
+  overflow: auto;
 }
 </style>

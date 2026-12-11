@@ -86,12 +86,27 @@ public class ChatService {
         record.setQuestion(question);
         record.setAnswer(answer);
         record.setSources(toJson(sources));
-        qaRecordRepository.save(record);
-
+        // 一次插入并取回 id，前端据此对这条回答打分或转人工
+        Long qaId = qaRecordRepository.saveReturningId(record);
         Map<String, Object> result = new HashMap<>();
+        result.put("qaId", qaId);
         result.put("answer", answer);
         result.put("sources", sources);
         return result;
+    }
+
+    /** 学生对回答进行评价：1 有用，-1 没用，可附原因。 */
+    public void feedback(Long userId, Long qaId, int rating, String comment) {
+        if (!qaRecordRepository.updateFeedback(qaId, userId, rating, comment)) {
+            throw new BusinessException("记录不存在或不属于当前账号");
+        }
+    }
+
+    /** 学生点“转人工”：标记该条回答需要老师接手。 */
+    public void handoff(Long userId, Long qaId, String reason) {
+        if (!qaRecordRepository.markHandoff(qaId, userId, reason)) {
+            throw new BusinessException("记录不存在或不属于当前账号");
+        }
     }
 
     public List<QaRecord> history(Long userId) {
