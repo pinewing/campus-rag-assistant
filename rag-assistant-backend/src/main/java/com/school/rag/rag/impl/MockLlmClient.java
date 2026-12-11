@@ -24,9 +24,7 @@ public class MockLlmClient implements LlmClient {
         // 1. 资料有召回：基于课程资料拼装（RAG 主链路）
         if (contexts != null && !contexts.isEmpty()) {
             StringBuilder sb = new StringBuilder();
-            sb.append("【Mock 回答：接入真实大模型后，将基于下列资料生成自然语言答案】\n\n");
-            sb.append("问题：").append(question).append("\n\n");
-            sb.append("检索到 ").append(contexts.size()).append(" 段相关资料：\n");
+            sb.append("在课程资料中命中 ").append(contexts.size()).append(" 段相关内容（本地兜底模式，接入大模型后会整理成通顺讲解）：\n");
             for (int i = 0; i < contexts.size(); i++) {
                 Chunk c = contexts.get(i);
                 String content = c.getContent().replaceAll("\\s+", " ").trim();

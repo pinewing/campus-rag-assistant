@@ -44,7 +44,7 @@
       <!-- 学生视图 -->
       <el-tabs v-if="view === 'student'" v-model="pane">
         <el-tab-pane label="智能问答" name="chat">
-          <div class="chat-box">
+          <div ref="chatBox" class="chat-box">
             <div v-for="(m, i) in messages" :key="i" :class="['msg', m.role]">
               <div class="bubble">{{ m.text }}</div>
               <div v-if="m.sources && m.sources.length" class="sources">
@@ -55,7 +55,8 @@
               </div>
             </div>
             <div class="chat-input">
-              <el-input v-model="question" placeholder="输入你的问题，回车发送" @keyup.enter="send" />
+              <el-input v-model="question" placeholder="输入你的问题，回车发送（输入法选字时回车不会发送）"
+                @keydown.enter="onEnter" />
               <el-button type="primary" :loading="sending" @click="send">发送</el-button>
             </div>
           </div>
@@ -127,6 +128,8 @@ const adminPane = ref('users')
 const messages = ref([])
 const question = ref('')
 const sending = ref(false)
+const chatBox = ref(null)
+let lastSent = { text: '', at: 0 }
 
 const docs = ref([])
 const chunks = ref([])
@@ -183,12 +186,26 @@ function logout() {
   view.value = 'student'
 }
 
+/** 回车发送：输入法选字（组合输入）状态下的回车不发送，避免一句话被拆成多条。 */
+function onEnter(e) {
+  // e.isComposing：中文/日文输入法正在选字；keyCode 229 为部分输入法的组合键
+  if (e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  send()
+}
+
 async function send() {
   const q = question.value.trim()
   if (!q || sending.value) return
+  // 防重复提交：同一问题 2 秒内只发一次（回车与按钮连带触发、连按回车等情况）
+  const now = Date.now()
+  if (q === lastSent.text && now - lastSent.at < 2000) return
+  lastSent = { text: q, at: now }
+
   messages.value.push({ role: 'user', text: q })
   question.value = ''
   sending.value = true
+  scrollToBottom()
   try {
     // 当前维持本地兜底，不调用远程付费模型；接入远程时改为按确认结果传入 useRemote
     const res = await api.ask(q, false)
@@ -197,7 +214,15 @@ async function send() {
     ElMessage.error(e.message)
   } finally {
     sending.value = false
+    scrollToBottom()
   }
+}
+
+function scrollToBottom() {
+  requestAnimationFrame(() => {
+    const el = chatBox.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
 }
 
 async function onUpload(opt) {
@@ -268,6 +293,8 @@ loadDocs()
   border-radius: 8px;
   padding: 16px;
   min-height: 420px;
+  max-height: 60vh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
 }
@@ -280,6 +307,8 @@ loadDocs()
   border-radius: 8px;
   max-width: 70%;
   line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .msg.user .bubble {
   background: #ecf5ff;
