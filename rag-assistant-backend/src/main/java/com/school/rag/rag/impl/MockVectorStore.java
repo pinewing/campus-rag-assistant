@@ -27,6 +27,9 @@ public class MockVectorStore implements VectorStore {
     /** 相对最高分的最低比例：明显弱于最佳匹配的切片丢弃。 */
     private static final double RELATIVE_CUTOFF = 0.40;
 
+    /** 提问二元词的最低覆盖率：低于该比例说明只是个别词碰巧命中。 */
+    private static final double MIN_COVERAGE = 0.5;
+
     private final ChunkRepository chunkRepository;
     private final DocRepository docRepository;
 
@@ -49,7 +52,19 @@ public class MockVectorStore implements VectorStore {
         Set<String> queryGrams = bigrams(stripStopWords(queryText));
         List<Scored> scored = new ArrayList<>();
         for (Chunk chunk : all) {
-            double score = overlapScore(queryGrams, bigrams(chunk.getContent()));
+            Set<String> chunkGrams = bigrams(chunk.getContent());
+            int hit = 0;
+            for (String g : queryGrams) {
+                if (chunkGrams.contains(g)) {
+                    hit++;
+                }
+            }
+            // 提问词覆盖不足的切片直接判为无关，避免“只命中一个词”就召回别学科的片段
+            if (queryGrams.size() >= 3 && (double) hit / queryGrams.size() < MIN_COVERAGE) {
+                scored.add(new Scored(chunk, 0));
+                continue;
+            }
+            double score = overlapScore(queryGrams, chunkGrams);
             scored.add(new Scored(chunk, score));
         }
         scored.sort((a, b) -> Double.compare(b.score, a.score));

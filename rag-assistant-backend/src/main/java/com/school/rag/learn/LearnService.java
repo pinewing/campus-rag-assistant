@@ -118,6 +118,10 @@ public class LearnService {
             } else if (!stripped.isEmpty()) {
                 points = stripped;
             }
+            // 只剩一句且与定义重复时，如实提示资料不足，而不是把定义再抄一遍
+            if (points.size() <= 1 && !points.isEmpty() && def.contains(points.get(0))) {
+                points = Collections.singletonList("现有资料对该知识点只给了一句定义，暂无可拆的要点；可以继续追问它的典型应用、和相近概念的区别，或直接做下面的练习题。");
+            }
             steps.add(step("② 拆成要点", points));
 
             steps.add(step("③ 想清易错点", easyToMiss(segment)));

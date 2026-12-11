@@ -107,20 +107,66 @@ public class DocService {
         }
     }
 
-    /** 固定长度切片，相邻切片保留重叠字符，避免语义被切断。 */
+    /** 按句子边界切片：每片在句末标点结束、下一片从完整句子开头，避免把句子切成半句。 */
     private List<String> splitChunks(String text) {
         List<String> chunks = new ArrayList<>();
         String t = text.replaceAll("\r\n", "\n").trim();
+        if (t.isEmpty()) {
+            return chunks;
+        }
         int start = 0;
         while (start < t.length()) {
             int end = Math.min(start + chunkSize, t.length());
-            chunks.add(t.substring(start, end).trim());
-            if (end >= t.length()) {
-                break;
+            if (end < t.length()) {
+                int cut = lastSentenceEnd(t, start + Math.max(1, chunkSize / 2), end);
+                if (cut > start) {
+                    end = cut;
+                } else {
+                    int next = nextSentenceEnd(t, end);
+                    if (next > end) {
+                        end = next;
+                    }
+                }
             }
-            start = end - chunkOverlap;
+            if (end <= start) {
+                end = Math.min(start + chunkSize, t.length());
+            }
+            String piece = t.substring(start, end).trim();
+            if (!piece.isEmpty()) {
+                chunks.add(piece);
+            }
+            start = end;
+            while (start < t.length() && Character.isWhitespace(t.charAt(start))) {
+                start++;
+            }
         }
         return chunks;
+    }
+
+    /** 在 [from, to) 内从后往前找最后一个句末标点，返回其后的位置；找不到返回 -1。 */
+    private int lastSentenceEnd(String t, int from, int to) {
+        int stop = Math.min(to, t.length());
+        for (int i = stop - 1; i >= Math.max(from, 0); i--) {
+            if (isSentenceEnd(t.charAt(i))) {
+                return i + 1;
+            }
+        }
+        return -1;
+    }
+
+    /** 从 from 起往后找第一个句末标点，返回其后的位置；找不到返回 -1。 */
+    private int nextSentenceEnd(String t, int from) {
+        for (int i = Math.max(from, 0); i < t.length(); i++) {
+            if (isSentenceEnd(t.charAt(i))) {
+                return i + 1;
+            }
+        }
+        return -1;
+    }
+
+    private boolean isSentenceEnd(char c) {
+        // 分号常用于句内列举，不作为切片边界，避免把一句话拆成两片
+        return c == '。' || c == '！' || c == '？' || c == '\n';
     }
 
     private String extension(String fileName) {
